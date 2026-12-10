@@ -1,0 +1,94 @@
+import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
+
+/**
+ * The security boundary of the app: everything rendered from a document goes
+ * through `sanitize` before it reaches `innerHTML`. Nothing that runs script,
+ * navigates, submits a form or embeds another page may survive it.
+ */
+
+const CONFIG: Config = {
+  // HTML only: no SVG and no MathML, which are common mutation-XSS vectors.
+  USE_PROFILES: { html: true },
+  FORBID_TAGS: [
+    'style',
+    'form',
+    'button',
+    'select',
+    'option',
+    'optgroup',
+    'textarea',
+    'iframe',
+    'frame',
+    'frameset',
+    'object',
+    'embed',
+    'applet',
+    'base',
+    'meta',
+    'link',
+    'noscript',
+    'template',
+    'dialog',
+    'map',
+    'area',
+  ],
+  FORBID_ATTR: ['style', 'srcset', 'target', 'ping', 'form', 'formaction', 'action', 'usemap'],
+  // Relative references and these schemes only. `data:` images are allowed by
+  // DOMPurify itself on media elements.
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
+};
+
+const CHECKBOX_ATTRS = new Set(['type', 'checked', 'disabled', 'class']);
+
+const URL_ATTRS = ['src', 'href', 'poster', 'cite', 'data', 'longdesc', 'background'];
+
+let purify: DOMPurify | undefined;
+
+function instance(): DOMPurify {
+  if (purify) return purify;
+  const p = createDOMPurify(window);
+  // The only <input> allowed is a disabled checkbox, whatever the author wrote.
+  p.addHook('afterSanitizeAttributes', (node) => {
+    if (node.nodeName !== 'INPUT') return;
+    const el = node as HTMLInputElement;
+    if ((el.getAttribute('type') ?? '').trim().toLowerCase() !== 'checkbox') {
+      el.remove();
+      return;
+    }
+    for (const name of el.getAttributeNames()) {
+      if (!CHECKBOX_ATTRS.has(name)) el.removeAttribute(name);
+    }
+    el.setAttribute('type', 'checkbox');
+    el.setAttribute('disabled', '');
+  });
+  purify = p;
+  return p;
+}
+
+/** True when `value` points at the app's internal asset protocol. */
+export function isInternalAssetUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value, 'http://base.invalid/');
+  } catch {
+    return false;
+  }
+  return url.protocol === 'asset:' || url.hostname.replace(/\.$/, '') === 'asset.localhost';
+}
+
+/**
+ * Sanitizes HTML and returns the result as the body of an inert document
+ * (nothing is fetched or run while the caller edits it). URLs that point at
+ * the internal asset protocol are removed.
+ */
+export function sanitize(html: string): HTMLElement {
+  const clean = instance().sanitize(html, CONFIG) as string;
+  const body = new DOMParser().parseFromString(clean, 'text/html').body;
+  for (const el of body.querySelectorAll('*')) {
+    for (const name of URL_ATTRS) {
+      const value = el.getAttribute(name);
+      if (value !== null && isInternalAssetUrl(value)) el.removeAttribute(name);
+    }
+  }
+  return body;
+}
