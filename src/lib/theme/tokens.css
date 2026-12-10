@@ -40,6 +40,9 @@
   --space-7: 3rem;
   --space-8: 4rem;
 
+  /* Window chrome keeps the size of Windows' own caption buttons, whatever the zoom. */
+  --title-bar-height: 32px;
+
   --radius-sm: 3px;
   --radius: 6px;
 

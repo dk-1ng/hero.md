@@ -1,6 +1,6 @@
 import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { fs, isFsError, resolvePath } from './fs';
+import { baseName, fs, isFsError, parentPath, resolvePath } from './fs';
 
 type Listener = { event: string; target: unknown; handler: number };
 
@@ -139,5 +139,19 @@ describe('resolvePath', () => {
 
   test('works with forward slashes in the document path', () => {
     expect(resolvePath('D:/notes/today.md', '../a.png')).toBe('D:\\a.png');
+  });
+});
+
+describe('baseName and parentPath', () => {
+  test.each([
+    ['C:\\docs\\note.md', 'note.md', 'C:\\docs'],
+    ['C:\\docs\\sub\\', 'sub', 'C:\\docs'],
+    ['D:/notes/today.md', 'today.md', 'D:/notes'],
+    ['C:\\', 'C:\\', ''],
+    ['C:\\a.md', 'a.md', 'C:\\'],
+    ['\\\\server\\share\\a.md', 'a.md', '\\\\server\\share'],
+  ])('%s is %s in %s', (path, name, parent) => {
+    expect(baseName(path)).toBe(name);
+    expect(parentPath(path)).toBe(parent);
   });
 });

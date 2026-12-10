@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri::window::Color;
+use tauri::{AppHandle, Manager, Theme, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri_plugin_store::StoreExt;
 
 use crate::error::AppError;
 
@@ -144,15 +146,127 @@ fn report(result: Result<(), AppError>) {
     }
 }
 
+/// The preferences file the interface keeps (src/lib/platform/prefs.ts).
+const PREFS_FILE: &str = "prefs.json";
+
+/// The theme the user picked, as the interface stores it under `theme`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeChoice {
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    /// Anything but the exact names the interface writes means "follow the system".
+    pub fn from_stored(value: Option<&str>) -> Self {
+        match value {
+            Some("light") => Self::Light,
+            Some("dark") => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    /// Whether this choice puts the dark theme on screen, given the system's preference.
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+fn stored_theme(app: &AppHandle) -> ThemeChoice {
+    let stored = app.store(PREFS_FILE).ok().and_then(|store| store.get("theme"));
+    ThemeChoice::from_stored(stored.as_ref().and_then(|value| value.as_str()))
+}
+
+/// Runs before any page script: hands the stored choice to the theme module
+/// (src/lib/theme/theme.svelte.ts) and sets `data-theme` as soon as `<html>`
+/// exists, so the first frame is already in the chosen theme.
+fn startup_script(choice: ThemeChoice) -> String {
+    let choice = choice.name();
+    format!(
+        r#"(function () {{
+  var choice = "{choice}";
+  window.__HERO_MD_THEME__ = choice;
+  var resolved = choice === "system"
+    ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    : choice;
+  function apply() {{
+    var root = document.documentElement;
+    if (root && !root.dataset.theme) root.dataset.theme = resolved;
+    return !!root;
+  }}
+  if (!apply()) {{
+    new MutationObserver(function (_, observer) {{
+      if (apply()) observer.disconnect();
+    }}).observe(document, {{ childList: true }});
+  }}
+}})();"#
+    )
+}
+
+/// The page ground of each theme (`--bg` in light.css and dark.css), opaque.
+fn ground(dark: bool) -> Color {
+    if dark {
+        Color(0x1f, 0x20, 0x23, 255)
+    } else {
+        Color(0xff, 0xff, 0xff, 255)
+    }
+}
+
 fn create(app: &AppHandle, label: &str) -> Result<(), AppError> {
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let fail = |err: tauri::Error| AppError::Io(format!("window {label}: {err}"));
+    let choice = stored_theme(app);
+    let dark = choice.is_dark(system_prefers_dark());
+    // The ground is set at creation: restoring a maximized window shows it
+    // while it is still being built, and it must not be white then.
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("hero.md")
         .decorations(false)
+        .visible(false)
+        .background_color(ground(dark))
         .inner_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+        .initialization_script(startup_script(choice))
         .build()
-        .map(|_| ())
-        .map_err(|err| AppError::Io(format!("window {label}: {err}")))
+        .map_err(fail)?;
+    if choice == ThemeChoice::System {
+        // An undecorated window that was given no theme reports the system's,
+        // which also counts high contrast; trust it over the registry value.
+        if let Ok(theme) = window.theme() {
+            let reported = theme == Theme::Dark;
+            if reported != dark {
+                let _ = window.set_background_color(Some(ground(reported)));
+            }
+        }
+    }
+    // A window left hidden could never be closed and would keep the process alive.
+    window.show().map_err(fail)
+}
+
+/// Whether Windows asks apps to be dark (Settings, Personalization, Colors).
+fn system_prefers_dark() -> bool {
+    let setting = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
+        .ok();
+    dark_from_setting(setting)
+}
+
+/// `AppsUseLightTheme` is 0 for dark apps; when it is missing, apps are light.
+fn dark_from_setting(apps_use_light_theme: Option<u32>) -> bool {
+    apps_use_light_theme == Some(0)
 }
 
 fn focus(app: &AppHandle, label: &str) {
@@ -193,6 +307,57 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, "# x").unwrap();
         path
+    }
+
+    #[test]
+    fn stored_theme_is_read_strictly() {
+        assert_eq!(ThemeChoice::from_stored(Some("dark")), ThemeChoice::Dark);
+        assert_eq!(ThemeChoice::from_stored(Some("light")), ThemeChoice::Light);
+        assert_eq!(ThemeChoice::from_stored(Some("system")), ThemeChoice::System);
+        assert_eq!(ThemeChoice::from_stored(Some("azul")), ThemeChoice::System);
+        assert_eq!(ThemeChoice::from_stored(Some("Dark")), ThemeChoice::System);
+        assert_eq!(ThemeChoice::from_stored(None), ThemeChoice::System);
+    }
+
+    #[test]
+    fn windows_asks_for_dark_only_when_apps_use_light_theme_is_zero() {
+        assert!(dark_from_setting(Some(0)));
+        assert!(!dark_from_setting(Some(1)));
+        // Without the setting, Windows draws apps light.
+        assert!(!dark_from_setting(None));
+    }
+
+    #[test]
+    fn a_fixed_choice_ignores_the_system_and_system_follows_it() {
+        assert!(ThemeChoice::Dark.is_dark(false));
+        assert!(!ThemeChoice::Light.is_dark(true));
+        assert!(ThemeChoice::System.is_dark(true));
+        assert!(!ThemeChoice::System.is_dark(false));
+    }
+
+    #[test]
+    fn startup_script_hands_the_choice_to_the_page() {
+        for (choice, name) in [
+            (ThemeChoice::System, "system"),
+            (ThemeChoice::Light, "light"),
+            (ThemeChoice::Dark, "dark"),
+        ] {
+            let script = startup_script(choice);
+            assert!(script.contains(&format!("var choice = \"{name}\";")), "{script}");
+            assert!(script.contains("__HERO_MD_THEME__ = choice"), "{script}");
+            assert!(script.contains("dataset.theme"), "{script}");
+        }
+    }
+
+    #[test]
+    fn window_ground_matches_the_page_ground_of_each_theme() {
+        let light = include_str!("../../src/lib/theme/light.css");
+        let dark = include_str!("../../src/lib/theme/dark.css");
+        let hex = |c: Color| format!("--bg: #{:02x}{:02x}{:02x};", c.0, c.1, c.2);
+        assert!(light.contains(&hex(ground(false))));
+        assert!(dark.contains(&hex(ground(true))));
+        assert_eq!(ground(true).3, 255);
+        assert_eq!(ground(false).3, 255);
     }
 
     #[test]

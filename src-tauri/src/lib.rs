@@ -26,6 +26,10 @@ pub fn run() {
                 .map_label(|_| "doc")
                 .build(),
         )
+        // Preferences; windows read the stored theme from it before they show.
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(watch::Watchers::default())
         .manage(windows::Documents::default())
         .setup(|app| {

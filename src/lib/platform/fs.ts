@@ -93,6 +93,22 @@ export const fs: FileSystem = {
   toAssetUrl: (absPath) => convertFileSrc(absPath),
 };
 
+/** The last part of a path: a file or folder name, or the drive of a drive root. */
+export function baseName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  if (/^[A-Za-z]:$/.test(trimmed)) return path;
+  return trimmed.slice(Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/')) + 1);
+}
+
+/** The folder that holds `path` (`C:\` for a file at a drive root), or '' when there is none. */
+export function parentPath(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  const at = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'));
+  if (at < 0) return '';
+  const parent = trimmed.slice(0, at);
+  return /^[A-Za-z]:$/.test(parent) ? parent + trimmed[at] : parent;
+}
+
 /**
  * The absolute path of `relative` (as written in a document, with `/` or `\`)
  * seen from the folder of `fromFile`. A leading separator means the root of
