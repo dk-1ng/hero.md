@@ -56,7 +56,9 @@ Task lists show their boxes, but they cannot be clicked:
 - Plain URL, turned into a link: https://example.com
 - Mail link: [write to someone](mailto:someone@example.com)
 - Another local Markdown file, with an anchor: [linked document, second section](linked.md#second-section)
-- A local file that is not Markdown: [sample data](data.csv)
+- A local file of a safe kind, opens in its default program: [sample data](data.csv)
+- A local file of another kind, shown in Explorer and never run: [sample picture source](image.svg)
+- A link that is blocked and does nothing (a network path): [shared notes](//server/share/notes.md)
 
 ## Images
 

@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the document windows",
-  "windows": ["doc-*"],
+  "windows": [
+    "doc-*"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
@@ -18,6 +20,84 @@
     "store:allow-save",
     "dialog:allow-open",
     "opener:allow-open-url",
-    "opener:allow-default-urls"
+    "opener:allow-default-urls",
+    "opener:allow-reveal-item-in-dir",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[pP][dD][fF]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[tT][xX][tT]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[cC][sS][vV]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[dD][oO][cC][xX]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[xX][lL][sS][xX]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[pP][pP][tT][xX]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[pP][nN][gG]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[jJ][pP][gG]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[jJ][pP][eE][gG]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[gG][iI][fF]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[wW][eE][bB][pP]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[aA][vV][iI][fF]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[bB][mM][pP]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[iI][cC][oO]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[mM][pP]3"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[wW][aA][vV]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[fF][lL][aA][cC]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[oO][gG][gG]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[mM]4[aA]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[mM][pP]4"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[mM][kK][vV]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[wW][eE][bB][mM]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[mM][oO][vV]"
+        },
+        {
+          "path": "\\\\[?]\\[A-Za-z]:\\**\\*.[aA][vV][iI]"
+        }
+      ]
+    }
   ]
 }

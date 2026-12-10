@@ -1,10 +1,11 @@
 /** The window's conversation with the shell, apart from files (see fs.ts) and preferences (prefs.ts). */
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/plugin-dialog';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { t } from '../i18n';
 
 /** The path this window was opened with, or null for an empty window. */
@@ -42,6 +43,33 @@ export function pickEditor(): Promise<string | null> {
 /** Opens a web or mail address in the system's default program. */
 export async function openExternal(url: string): Promise<void> {
   await openUrl(url);
+}
+
+/** Opens a local file with the program Windows has chosen for its type. */
+export async function openPathDefault(path: string): Promise<void> {
+  await openPath(path);
+}
+
+/** Shows a local file in Explorer, selected, without running it. */
+export async function revealInFolder(path: string): Promise<void> {
+  await revealItemInDir(path);
+}
+
+/**
+ * Follows files dragged over this window: `hover` gets the dragged paths while
+ * they are over it and null when they leave or drop; `drop` gets the dropped paths.
+ */
+export function onFileDrop(handlers: {
+  hover: (paths: string[] | null) => void;
+  drop: (paths: string[]) => void;
+}): Promise<() => void> {
+  return getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === 'enter') handlers.hover(payload.paths);
+    else if (payload.type === 'drop') {
+      handlers.hover(null);
+      handlers.drop(payload.paths);
+    } else if (payload.type === 'leave') handlers.hover(null);
+  });
 }
 
 /** Opens a path in its own window (or brings forward the one showing it); no path, an empty window. */

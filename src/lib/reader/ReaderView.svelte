@@ -17,6 +17,7 @@
 
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { classifyLink, type LinkTarget } from '../document/links';
   import { t } from '../i18n';
   import { enhance } from '../markdown/enhance';
   import { renderDocument } from '../markdown/pipeline';
@@ -31,9 +32,13 @@
     docPath: string;
     /** Turns an image path relative to the document into a URL the page can load. */
     resolveAsset: (relative: string) => string;
+    /** Called for a link that leads out of this page: a web address, another file. Anchors are handled here. */
+    onLink?: (target: Exclude<LinkTarget, { kind: 'anchor' | 'blocked' }>) => void;
+    /** A heading to scroll to as soon as that document is in the page. A new object asks again. */
+    targetAnchor?: { path: string; id: string } | null;
   }
 
-  let { source, docPath, resolveAsset }: Props = $props();
+  let { source, docPath, resolveAsset, onLink, targetAnchor = null }: Props = $props();
 
   let scroller: HTMLElement;
   let content: HTMLElement;
@@ -46,6 +51,8 @@
    * the same path is a reload, which keeps the position, whenever it arrives.
    */
   let shownPath: string | null = null;
+  /** The text of the latest render that is all in the page. */
+  let shownText: string | null = null;
   /** Whether the latest render is all in the page (diagrams can be drawn). */
   let complete = false;
 
@@ -96,6 +103,65 @@
     }
   }
 
+  /** The heading with this id, or the top of the page for an empty id; false when there is none. */
+  function scrollToId(id: string): boolean {
+    let top = 0;
+    if (id !== '') {
+      const target = [...content.querySelectorAll('[id]')].find((el) => el.id === id);
+      if (!target) return false;
+      const padding = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+      top = scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - padding;
+    }
+    scroller.scrollTop = Math.max(0, top);
+    return true;
+  }
+
+  /** An anchor asked for by the app, waiting for its document to be in the page. */
+  let pending: { path: string; id: string } | null = null;
+
+  function applyPending(): void {
+    // The page must hold this very text: a document is first opened empty, and read a moment later.
+    if (!pending || !complete || shownText !== source) return;
+    if (shownPath?.toLowerCase() !== pending.path.toLowerCase()) return;
+    const { id } = pending;
+    pending = null;
+    if (scrollToId(id)) landed = { id, top: scroller.scrollTop };
+  }
+
+  /**
+   * Where the last requested anchor put the page. Diagrams and highlighted code
+   * change the height of what lies above it after they are drawn; if the reader
+   * has not moved by then, the heading is brought back to the top.
+   */
+  let landed: { id: string; top: number } | null = null;
+
+  function holdLanding(render: number): void {
+    if (render !== latest || !landed || Math.abs(scroller.scrollTop - landed.top) >= 1) return;
+    if (scrollToId(landed.id)) landed.top = scroller.scrollTop;
+  }
+
+  /** Every click on a link is ours: nothing in the page may navigate the window. HTML and SVG links (diagrams) alike. */
+  function linkOf(event: Event): Element | null {
+    return event.target instanceof Element ? event.target.closest('a') : null;
+  }
+
+  /** An SVG link keeps its address in `xlink:href`. */
+  const XLINK = 'http://www.w3.org/1999/xlink';
+
+  function onClick(event: MouseEvent): void {
+    const anchor = linkOf(event);
+    if (!anchor) return;
+    event.preventDefault();
+    const target = classifyLink(anchor.getAttribute('href') ?? anchor.getAttributeNS(XLINK, 'href') ?? '', docPath);
+    if (target.kind === 'anchor') scrollToId(target.id);
+    else if (target.kind !== 'blocked') onLink?.(target);
+  }
+
+  /** Middle clicks (and the autoscroll or new window they start) do nothing. */
+  function stopMiddle(event: MouseEvent): void {
+    if (event.button === 1 && linkOf(event)) event.preventDefault();
+  }
+
   async function show(text: string, path: string, resolve: (relative: string) => string): Promise<void> {
     const render = ++latest;
     controller?.abort();
@@ -119,12 +185,23 @@
     complete = false;
     if (!(await insert(body, path, anchor, render))) return;
     complete = true;
-    void enhance(content, { theme: theme.resolved, copyLabel: t.reader.copyCode });
+    shownText = text;
+    landed = null;
+    applyPending();
+    void enhance(content, { theme: theme.resolved, copyLabel: t.reader.copyCode }).then(() => holdLanding(render));
   }
 
   $effect(() => {
     const args = [source, docPath, resolveAsset] as const;
     untrack(() => void show(...args));
+  });
+
+  $effect(() => {
+    const asked = targetAnchor;
+    untrack(() => {
+      pending = asked;
+      applyPending();
+    });
   });
 
   // Diagrams are drawn in the colors of the theme: draw them again when it changes.
@@ -138,7 +215,13 @@
   onMount(() => {
     // Keys that scroll (arrows, Page Down, Space) work from the start.
     scroller.focus({ preventScroll: true });
+    content.addEventListener('click', onClick);
+    content.addEventListener('auxclick', stopMiddle);
+    content.addEventListener('mousedown', stopMiddle);
     return () => {
+      content.removeEventListener('click', onClick);
+      content.removeEventListener('auxclick', stopMiddle);
+      content.removeEventListener('mousedown', stopMiddle);
       // Work still under way must not touch elements that are gone.
       latest++;
       controller?.abort();

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { classifyLink } from '../document/links';
 import { renderMarkdown } from './pipeline';
 
 const source = readFileSync('samples/showcase.md', 'utf8');
@@ -37,8 +38,14 @@ test('the showcase document renders every feature', { timeout: 30_000 }, async (
       'mailto:someone@example.com',
       'linked.md#second-section',
       'data.csv',
+      'image.svg',
+      '//server/share/notes.md',
     ]),
   );
+
+  // One link of each kind the reader tells apart.
+  const kinds = new Set(hrefs.map((href) => classifyLink(href ?? '', 'C:\\samples\\showcase.md').kind));
+  expect(kinds).toEqual(new Set(['anchor', 'external', 'markdown', 'file', 'blocked']));
   expect(seen).toEqual(['image.svg']);
   expect(doc.querySelector('img[src="https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png"]')).not.toBeNull();
 });

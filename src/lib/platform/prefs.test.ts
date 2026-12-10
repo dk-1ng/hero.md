@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { addRecent, createPrefs, normalizePrefs, type PrefsBackend, type Recent } from './prefs';
+import { addRecent, createPrefs, normalizePrefs, removeRecent, type PrefsBackend, type Recent } from './prefs';
 
 const DEFAULTS = {
   theme: 'system',
@@ -95,6 +95,12 @@ test('addRecent removes the repeat, whatever the case of the path', () => {
     file('C:\\a.md'),
     file('C:\\c.md'),
   ]);
+});
+
+test('removeRecent drops the entry for the path, whatever its case', () => {
+  const list = [file('C:\\a.md'), file('C:\\Docs\\B.md')];
+  expect(removeRecent(list, 'c:\\docs\\b.MD')).toEqual([file('C:\\a.md')]);
+  expect(removeRecent(list, 'C:\\other.md')).toEqual(list);
 });
 
 test('addRecent keeps at most 15', () => {

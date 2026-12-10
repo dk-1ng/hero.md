@@ -1,15 +1,19 @@
+import { emit, TauriEvent } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { afterEach, expect, test } from 'vitest';
 import {
   appVersion,
   appWindow,
   initialDocument,
+  onFileDrop,
   openExternal,
   openInEditor,
+  openPathDefault,
   openWindow,
   pickEditor,
   pickFile,
   pickFolder,
+  revealInFolder,
   setWindowDocument,
 } from './shell';
 
@@ -77,6 +81,41 @@ test('openExternal hands the address to the system', async () => {
   const calls = record();
   await openExternal('https://example.com/');
   expect(calls).toEqual([{ cmd: 'plugin:opener|open_url', args: { url: 'https://example.com/' } }]);
+});
+
+test('openPathDefault hands the file to its default program', async () => {
+  const calls = record();
+  await openPathDefault('C:\\docs\\a.pdf');
+  expect(calls).toEqual([{ cmd: 'plugin:opener|open_path', args: { path: 'C:\\docs\\a.pdf' } }]);
+});
+
+test('revealInFolder selects the file in Explorer', async () => {
+  const calls = record();
+  await revealInFolder('C:\\docs\\a.exe');
+  expect(calls).toEqual([{ cmd: 'plugin:opener|reveal_item_in_dir', args: { paths: ['C:\\docs\\a.exe'] } }]);
+});
+
+test('onFileDrop reports what is dragged over the window, and what is dropped', async () => {
+  mockWindows('doc-1');
+  mockIPC(() => null, { shouldMockEvents: true });
+  const seen: unknown[] = [];
+  const stop = await onFileDrop({
+    hover: (paths) => seen.push(['hover', paths]),
+    drop: (paths) => seen.push(['drop', paths]),
+  });
+  const position = { x: 1, y: 1 };
+  await emit(TauriEvent.DRAG_ENTER, { paths: ['C:\\a.md'], position });
+  await emit(TauriEvent.DRAG_LEAVE);
+  await emit(TauriEvent.DRAG_ENTER, { paths: ['C:\\b.md'], position });
+  await emit(TauriEvent.DRAG_DROP, { paths: ['C:\\b.md'], position });
+  stop();
+  expect(seen).toEqual([
+    ['hover', ['C:\\a.md']],
+    ['hover', null],
+    ['hover', ['C:\\b.md']],
+    ['hover', null],
+    ['drop', ['C:\\b.md']],
+  ]);
 });
 
 test('openWindow opens a path, or an empty window', async () => {

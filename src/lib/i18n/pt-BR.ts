@@ -11,6 +11,8 @@ const ptBR: Messages = {
     missing: 'Este arquivo foi movido ou apagado. Você está lendo a última versão aberta.',
     notFound: 'Este arquivo não foi encontrado. Ele pode ter sido movido ou apagado.',
     unreadable: 'Não foi possível ler este arquivo.',
+    recentGone: 'Esse arquivo ou pasta não existe mais. Ele foi removido da lista de recentes.',
+    linkTargetFailed: 'Não foi possível abrir o link.',
   },
   titleBar: {
     sidebar: 'Barra lateral',
@@ -40,6 +42,9 @@ const ptBR: Messages = {
     openFile: 'Abrir arquivo',
     openFolder: 'Abrir pasta',
     recent: 'Recentes',
+  },
+  drop: {
+    hint: 'Solte para abrir',
   },
   about: {
     version: 'Versão',

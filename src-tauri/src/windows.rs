@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, Theme, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindowBuilder, Window};
 use tauri_plugin_store::StoreExt;
 
 use crate::error::AppError;
@@ -225,6 +226,26 @@ fn ground(dark: bool) -> Color {
     }
 }
 
+/// The dev server's port (`devUrl` in tauri.conf.json).
+const DEV_PORT: u16 = 1420;
+
+/// Whether the webview may navigate to `url`: only the app's own pages.
+/// `about:blank` is not one: a diagram link that Mermaid turns into it would
+/// blank the window. A link in a document never gets here (the reading view
+/// stops the click), so this is the second line: whatever else asks the page
+/// to leave it is refused. The dev server counts as the app only in a debug build.
+fn is_app_url(url: &Url, dev: bool) -> bool {
+    match url.scheme() {
+        "tauri" => true,
+        "http" | "https" => match url.host_str() {
+            Some("tauri.localhost") => true,
+            Some("127.0.0.1" | "localhost") => dev && url.port() == Some(DEV_PORT),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn create(app: &AppHandle, label: &str) -> Result<(), AppError> {
     let fail = |err: tauri::Error| AppError::Io(format!("window {label}: {err}"));
     let choice = stored_theme(app);
@@ -239,6 +260,8 @@ fn create(app: &AppHandle, label: &str) -> Result<(), AppError> {
         .inner_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .initialization_script(startup_script(choice))
+        .on_navigation(|url| is_app_url(url, cfg!(debug_assertions)))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()
         .map_err(fail)?;
     if choice == ThemeChoice::System {
@@ -307,6 +330,38 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, "# x").unwrap();
         path
+    }
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_app_may_navigate_to_its_own_pages_only() {
+        assert!(is_app_url(&url("http://tauri.localhost/index.html"), false));
+        assert!(is_app_url(&url("https://tauri.localhost/"), false));
+        assert!(is_app_url(&url("tauri://localhost/index.html"), false));
+        for outside in [
+            "https://example.com/",
+            "http://tauri.localhost.evil.com/",
+            "https://example.com/tauri.localhost",
+            "file:///C:/x.html",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "mailto:a@b.c",
+            "about:srcdoc",
+            "about:blank",
+        ] {
+            assert!(!is_app_url(&url(outside), true), "{outside}");
+        }
+    }
+
+    #[test]
+    fn the_dev_server_is_the_app_only_in_a_debug_build() {
+        assert!(is_app_url(&url("http://127.0.0.1:1420/"), true));
+        assert!(is_app_url(&url("http://localhost:1420/index.html"), true));
+        assert!(!is_app_url(&url("http://127.0.0.1:1420/"), false));
+        assert!(!is_app_url(&url("http://127.0.0.1:8080/"), true));
     }
 
     #[test]

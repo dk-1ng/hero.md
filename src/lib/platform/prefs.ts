@@ -96,6 +96,11 @@ export function addRecent(list: Recent[], item: Recent): Recent[] {
   return [item, ...list.filter((r) => !samePath(r.path, item.path))].slice(0, MAX_RECENTS);
 }
 
+/** The list without the entry for `path` (any case). */
+export function removeRecent(list: Recent[], path: string): Recent[] {
+  return list.filter((r) => !samePath(r.path, path));
+}
+
 /** Where the preferences are kept. */
 export interface PrefsBackend {
   /** Everything stored now. */
