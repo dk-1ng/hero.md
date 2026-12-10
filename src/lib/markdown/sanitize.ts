@@ -32,10 +32,12 @@ const CONFIG: Config = {
     'map',
     'area',
   ],
-  FORBID_ATTR: ['style', 'srcset', 'target', 'ping', 'form', 'formaction', 'action', 'usemap'],
+  FORBID_ATTR: ['style', 'srcset', 'target', 'ping', 'form', 'formaction', 'action', 'usemap', 'download'],
+  // Author data attributes could drive behavior of the app (for example window dragging).
+  ALLOW_DATA_ATTR: false,
   // Relative references and these schemes only. `data:` images are allowed by
   // DOMPurify itself on media elements.
-  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|[^a-z]|[a-z0-9+.-]+(?:[^a-z0-9+.:-]|$))/i,
 };
 
 const CHECKBOX_ATTRS = new Set(['type', 'checked', 'disabled', 'class']);
@@ -79,10 +81,12 @@ export function isInternalAssetUrl(value: string): boolean {
 /**
  * Sanitizes HTML and returns the result as the body of an inert document
  * (nothing is fetched or run while the caller edits it). URLs that point at
- * the internal asset protocol are removed.
+ * the internal asset protocol are removed. `keepAttributes` names attributes that
+ * the caller itself added to the HTML (such as a per-render marker); every other
+ * data attribute is removed.
  */
-export function sanitize(html: string): HTMLElement {
-  const clean = instance().sanitize(html, CONFIG) as string;
+export function sanitize(html: string, keepAttributes: string[] = []): HTMLElement {
+  const clean = instance().sanitize(html, { ...CONFIG, ADD_ATTR: keepAttributes }) as string;
   const body = new DOMParser().parseFromString(clean, 'text/html').body;
   for (const el of body.querySelectorAll('*')) {
     for (const name of URL_ATTRS) {

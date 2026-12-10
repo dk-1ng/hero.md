@@ -60,6 +60,23 @@ const SWALLOWING = new Set([
   'selectedcontent',
 ]);
 
+/** Elements without a closing tag. */
+const VOID = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
+]);
+
 const COMMENT = '<!--';
 
 /** Where to look for the end of other markup: start, terminator, characters to skip. */
@@ -118,14 +135,28 @@ class Output {
   readonly tokens: Token[] = [];
   /** Positions in `tokens` of the opening tags still waiting for a closing tag. */
   private waiting = new Map<string, number[]>();
-  /** Positions in `tokens` where the Markdown containers now open begin. */
-  private containers: number[] = [];
+  /**
+   * Positions in `tokens` where the Markdown containers now open begin, as runs of
+   * equal positions (a cut can move very many containers to one position).
+   */
+  private containers: { start: number; count: number }[] = [];
 
   push(token: Token): void {
-    if (token.nesting === 1) this.containers.push(this.tokens.length);
+    if (token.nesting === 1) {
+      const top = this.containers.at(-1);
+      if (top?.start === this.tokens.length) top.count++;
+      else this.containers.push({ start: this.tokens.length, count: 1 });
+    }
     // A pair never reaches out of the container that holds its opening tag.
-    if (token.nesting === -1) this.forget(this.containers.pop() ?? 0);
+    if (token.nesting === -1) this.forget(this.popContainer());
     this.tokens.push(token);
+  }
+
+  private popContainer(): number {
+    const top = this.containers.at(-1);
+    if (!top) return 0;
+    if (--top.count === 0) this.containers.pop();
+    return top.start;
   }
 
   open(name: string, asText: Token): void {
@@ -155,8 +186,11 @@ class Output {
       if (token.nesting === -1 && unpaired.at(-1)?.nesting === 1) unpaired.pop();
       else if (token.nesting !== 0) unpaired.push(token);
     }
-    this.tokens.push(...unpaired);
-    this.containers = this.containers.map((start) => Math.min(start, from));
+    for (const token of unpaired) this.tokens.push(token);
+    // Containers that began in the removed part now begin where it was.
+    let moved = 0;
+    while ((this.containers.at(-1)?.start ?? -1) >= from) moved += this.containers.pop()!.count;
+    if (moved > 0) this.containers.push({ start: from, count: moved });
   }
 
   /** Opening tags from `from` on stay text, whatever comes next. */
@@ -210,6 +244,9 @@ function filterToken(source: Token, out: Output, close: (name: string) => void, 
     else safe += content;
   };
 
+  /** Ordinary elements opened in this token and not closed yet. */
+  const enclosing: { name: string; start: number }[] = [];
+
   let pos = start;
   while (pos < html.length) {
     const lt = html.indexOf('<', pos);
@@ -247,6 +284,17 @@ function filterToken(source: Token, out: Output, close: (name: string) => void, 
       // when a field in it is named after a DOM property.
     } else if (!SWALLOWING.has(name)) {
       safe += written;
+      if (tag[1] === '/') {
+        // An element closed here ends the wait for openers that came after its own
+        // opening tag: a pair never reaches out of the element that holds its opener.
+        const at = enclosing.findLastIndex((e) => e.name === name);
+        if (at !== -1) {
+          out.forget(enclosing[at].start);
+          enclosing.length = at;
+        }
+      } else if (!VOID.has(name) && !written.endsWith('/>')) {
+        enclosing.push({ name, start: out.tokens.length });
+      }
     } else if (tag[1] === '/') {
       flush();
       close(name);

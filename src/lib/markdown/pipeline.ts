@@ -2,8 +2,11 @@ import MarkdownIt from 'markdown-it';
 import type { Token } from 'markdown-it';
 import { footnote } from '@mdit/plugin-footnote';
 import { tasklist } from '@mdit/plugin-tasklist';
+import { highlightCode } from './highlight';
+import { loadMathStyles, mathPlugin, renderMath } from './math';
 import { rawHtml } from './raw-html';
 import { sanitize } from './sanitize';
+import { createSlicer } from './slice';
 
 export interface Heading {
   level: 1 | 2 | 3 | 4 | 5 | 6;
@@ -18,16 +21,41 @@ export interface RenderResult {
   headings: Heading[];
 }
 
-type RenderEnv = {
+/** Something the Markdown half leaves as a placeholder, for the second half to fill in. */
+export type Fill =
+  | { kind: 'code'; code: string; lang: string }
+  | { kind: 'mermaid'; code: string }
+  | { kind: 'math'; tex: string; display: boolean };
+
+export type RenderEnv = {
   headings: Omit<Heading, 'id'>[];
   /** Per-render attribute name that marks headings; an author cannot guess it. */
   marker: string;
+  /** Per-render attribute name that marks placeholders; an author cannot guess it. */
+  fill: string;
+  fills: Fill[];
+  /** Records a placeholder and returns the attribute that marks it in the HTML. */
+  reserve(fill: Fill): string;
 };
 
 const md = new MarkdownIt({ html: true, linkify: true });
 md.use(footnote);
 md.use(tasklist);
 md.use(rawHtml);
+md.use(mathPlugin);
+
+// Code blocks leave a plain placeholder: highlighting is asynchronous and its
+// output (inline styles) must not pass through the sanitizer's rules for authors.
+md.renderer.rules.fence = (tokens, idx, _options, env) => {
+  const { content, info } = tokens[idx];
+  const lang = info.trim().match(/^\S+/)?.[0] ?? '';
+  const attr = (env as RenderEnv).reserve(
+    lang.toLowerCase() === 'mermaid'
+      ? { kind: 'mermaid', code: content }
+      : { kind: 'code', code: content, lang },
+  );
+  return `<pre ${attr}><code>${md.utils.escapeHtml(content)}</code></pre>\n`;
+};
 
 /** Visible text of an inline token list, without Markdown or HTML markup. */
 function visibleText(tokens: Token[] | null): string {
@@ -36,6 +64,7 @@ function visibleText(tokens: Token[] | null): string {
     switch (t.type) {
       case 'text':
       case 'code_inline':
+      case 'math_inline':
         out += t.content;
         break;
       case 'softbreak':
@@ -75,6 +104,8 @@ function stripFrontMatter(source: string): string {
   let end = lineEnd(start);
   if (!isFence(start, end)) return source;
   let pos = end + 1;
+  // A blank line right after the opening fence means a rule followed by text, not YAML.
+  if (source.slice(pos, lineEnd(pos)).trim() === '') return source;
   while (pos <= source.length) {
     end = lineEnd(pos);
     if (isFence(pos, end)) return source.slice(Math.min(end + 1, source.length));
@@ -92,8 +123,8 @@ const slugOf = (text: string): string =>
     .replace(/\s+/g, '-') || 'section';
 
 /** Unique ids in linear time: each base remembers the next suffix to try. */
-function createIdAllocator(): (text: string) => string {
-  const used = new Set<string>();
+function createIdAllocator(taken: Iterable<string>): (text: string) => string {
+  const used = new Set<string>(taken);
   const next = new Map<string, number>();
   return (text) => {
     const base = slugOf(text);
@@ -131,15 +162,80 @@ function isRelativePath(value: string): boolean {
 /** Genuine web or inline sources, which are never resolved. */
 const isWebSource = (value: string) => /^\s*(?:https?|data):/i.test(value);
 
+/** Parses markup that this module generated itself, in the inert document of `doc`. */
+function parseTrusted(doc: Document, html: string): DocumentFragment {
+  const template = doc.createElement('template');
+  template.innerHTML = html;
+  return template.content;
+}
+
+/**
+ * Replaces the placeholders left by the Markdown half with highlighted code,
+ * Mermaid markers and formulas. This runs after sanitizing, on markup written by
+ * Shiki and KaTeX from text the author cannot turn into markup, so the sanitizer
+ * stays as strict for the author's HTML as it is for a document without code.
+ * Whatever cannot be rendered keeps its plain placeholder.
+ */
+async function fillPlaceholders(body: HTMLElement, env: RenderEnv): Promise<void> {
+  const doc = body.ownerDocument;
+  const code: { el: Element; code: string; lang: string }[] = [];
+  const math: { el: Element; tex: string; display: boolean }[] = [];
+
+  for (const el of body.querySelectorAll(`[${CSS.escape(env.fill)}]`)) {
+    const item = env.fills[Number(el.getAttribute(env.fill))];
+    el.removeAttribute(env.fill);
+    if (item?.kind === 'mermaid') {
+      el.setAttribute('class', 'mermaid-source');
+      el.setAttribute('data-mermaid', '');
+      el.textContent = item.code;
+    } else if (item?.kind === 'code') {
+      if (item.lang) {
+        el.querySelector('code')?.setAttribute('class', `language-${item.lang}`);
+        code.push({ el, code: item.code, lang: item.lang });
+      }
+    } else if (item?.kind === 'math') {
+      math.push({ el, tex: item.tex, display: item.display });
+    }
+  }
+
+  if (math.length > 0) {
+    const [rendered] = await Promise.all([renderMath(math), loadMathStyles()]);
+    math.forEach(({ el }, i) => {
+      const html = rendered[i];
+      if (html !== null) el.replaceWith(parseTrusted(doc, html));
+    });
+  }
+
+  const yieldIfLong = createSlicer();
+  for (const { el, code: text, lang } of code) {
+    const html = await highlightCode(text, lang);
+    if (html !== null) {
+      const fragment = parseTrusted(doc, html);
+      fragment.querySelector('code')?.setAttribute('class', `language-${lang}`);
+      el.replaceWith(fragment);
+    }
+    await yieldIfLong();
+  }
+}
+
 export async function renderMarkdown(
   source: string,
   opts: RenderOptions = {},
 ): Promise<RenderResult> {
-  const env: RenderEnv = { headings: [], marker: `data-hero-${crypto.randomUUID()}` };
-  const body = sanitize(md.render(stripFrontMatter(source), env));
+  const fills: Fill[] = [];
+  const fill = `data-hero-${crypto.randomUUID()}`;
+  const env: RenderEnv = {
+    headings: [],
+    marker: `data-hero-${crypto.randomUUID()}`,
+    fill,
+    fills,
+    reserve: (item) => `${fill}="${fills.push(item) - 1}"`,
+  };
+  const body = sanitize(md.render(stripFrontMatter(source), env), [env.marker, fill]);
 
   // Everything below goes through DOM APIs, so no value can introduce markup.
-  const allocate = createIdAllocator();
+  // Ids already in the document (footnotes, author HTML) are not handed out again.
+  const allocate = createIdAllocator([...body.querySelectorAll('[id]')].map((el) => el.id));
   const headings: Heading[] = env.headings.map((h) => ({ ...h, id: allocate(h.text) }));
   for (const el of body.querySelectorAll(`[${CSS.escape(env.marker)}]`)) {
     const heading = headings[Number(el.getAttribute(env.marker))];
@@ -161,6 +257,8 @@ export async function renderMarkdown(
       }
     }
   }
+
+  await fillPlaceholders(body, env);
 
   return { html: body.innerHTML, headings };
 }

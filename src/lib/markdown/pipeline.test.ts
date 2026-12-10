@@ -1,4 +1,6 @@
+import MarkdownIt from 'markdown-it';
 import { describe, expect, test } from 'vitest';
+import { mathPlugin } from './math';
 import { renderMarkdown } from './pipeline';
 
 async function render(src: string, opts?: Parameters<typeof renderMarkdown>[1]) {
@@ -34,7 +36,7 @@ describe('GFM features', () => {
   });
 
   test('footnote', async () => {
-    const { doc } = await render('a[^1]\n\n[^1]: nota');
+    const { doc } = await render('a[^1]\n\n[^1]: note');
     expect(doc.querySelector('sup.footnote-ref, a.footnote-ref')).not.toBeNull();
     expect(doc.querySelector('section.footnotes')).not.toBeNull();
   });
@@ -122,9 +124,9 @@ describe('headings', () => {
 
 describe('sanitization', () => {
   test('script removed', async () => {
-    const { html } = await render('<script>alert(1)</script>\n\ntexto');
+    const { html } = await render('<script>alert(1)</script>\n\ntext');
     expect(html).not.toContain('script');
-    expect(html).toContain('texto');
+    expect(html).toContain('text');
   });
 
   test('event attribute removed', async () => {
@@ -490,5 +492,303 @@ describe('image maps', () => {
     );
     expect(doc.querySelector('map,area,[usemap]')).toBeNull();
     expect(doc.querySelector('img')).not.toBeNull();
+  });
+});
+
+describe('leftovers from the first review', () => {
+  test('heading ids do not collide with ids written by the author', async () => {
+    const r = await render('<p id="install">x</p>\n\n# Install\n\n# Install');
+    expect(r.headings.map((h) => h.id)).toEqual(['install-1', 'install-2']);
+    const ids = [...r.doc.querySelectorAll('[id]')].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test('heading ids do not collide with footnote ids', async () => {
+    const plain = await render('a[^1]\n\n[^1]: note');
+    const footnoteIds = [...plain.doc.querySelectorAll('[id]')].map((e) => e.id);
+    expect(footnoteIds.length).toBeGreaterThan(0);
+    const headings = footnoteIds.map((i) => `# ${i}`).join('\n\n');
+    const r = await render(`a[^1]\n\n[^1]: note\n\n${headings}`);
+    const ids = [...r.doc.querySelectorAll('[id]')].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test('data attributes and download written by the author are removed', async () => {
+    const { doc } = await render(
+      '<div data-tauri-drag-region data-x="1">a</div>\n\n<a href="b.md" download>b</a>',
+    );
+    expect(doc.querySelector('[data-tauri-drag-region],[data-x],[download]')).toBeNull();
+  });
+
+  test('a scheme with a digit is not on the allowlist', async () => {
+    const { doc } = await render('<a href="x1:foo">a</a> <a href="foo1/bar">b</a> <a href="h2:x">c</a>');
+    const hrefs = [...doc.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual([null, 'foo1/bar', null]);
+  });
+
+  test('text inside removed inline elements is not heading text', async () => {
+    const r = await render('# A <script>hid</script> D\n\n# B <style>hid</style> E');
+    expect(r.headings.map((h) => h.text)).toEqual(['A D', 'B E']);
+  });
+
+  test('a rule pair around text is not front matter', async () => {
+    const { html, doc } = await render('---\n\nintro text\n\n---\n\nmore');
+    expect(html).toContain('intro text');
+    expect(doc.querySelectorAll('hr')).toHaveLength(2);
+  });
+
+  test('empty front matter is still hidden', async () => {
+    const { html } = await render('---\n---\n# T');
+    expect(html).not.toContain('<hr');
+  });
+});
+
+describe('code highlighting', () => {
+  test('highlighted code', async () => {
+    const { doc } = await render('```js\nconst a = 1\n```');
+    const pre = doc.querySelector('pre');
+    expect(pre).not.toBeNull();
+    expect(pre?.querySelector('span[style], span[class]')).not.toBeNull();
+    expect(pre?.textContent).toContain('const a = 1');
+    expect(doc.querySelector('pre code.language-js')).not.toBeNull();
+  });
+
+  test('both themes come out in one HTML', async () => {
+    const { html } = await render('```js\nconst a = 1\n```');
+    expect(html).toContain('--shiki-light');
+    expect(html).toContain('--shiki-dark');
+  });
+
+  test('an unknown language does not break', async () => {
+    const { doc } = await render('```xyzzy\nabc\n```');
+    expect(doc.querySelector('pre')?.textContent).toContain('abc');
+    expect(doc.querySelector('pre code.language-xyzzy')).not.toBeNull();
+  });
+
+  test('a block without a language stays plain', async () => {
+    const { doc } = await render('```\nplain <b>\n```');
+    expect(doc.querySelector('pre')?.textContent).toBe('plain <b>\n');
+    expect(doc.querySelector('pre b')).toBeNull();
+  });
+
+  test('code that contains HTML stays inert', async () => {
+    for (const lang of ['html', 'xyzzy', '']) {
+      const { doc, html } = await render(
+        `\`\`\`${lang}\n<img src=x onerror=alert(1)><script>alert(2)</script>\n\`\`\``,
+      );
+      expect(doc.querySelector('img, script')).toBeNull();
+      expect(html).not.toMatch(/<img/i);
+      expect(doc.querySelector('pre')?.textContent).toContain('<img src=x onerror=alert(1)>');
+    }
+  });
+
+  test('the language cannot break out of its attribute', async () => {
+    const { doc } = await render('```"><img src=x onerror=alert(1)>\ncode\n```');
+    expect(doc.querySelector('img')).toBeNull();
+    expect(doc.querySelector('pre')?.textContent).toContain('code');
+  });
+
+  test('author style attributes are still removed next to highlighted code', async () => {
+    const { doc } = await render(
+      '<span style="color:red">x</span>\n\n```js\nlet a\n```\n\n<div style="position:fixed">y</div>',
+    );
+    const own = [...doc.querySelectorAll('[style]')].filter((el) => !el.closest('pre'));
+    expect(own).toEqual([]);
+  });
+
+  test('an author pre cannot pass as a highlighted block', async () => {
+    const { doc } = await render('<pre class="shiki" style="color:red"><code>x</code></pre>');
+    expect(doc.querySelector('[style]')).toBeNull();
+  });
+
+  test('many code blocks yield to the event loop', { timeout: 60_000 }, async () => {
+    const block =
+      '```js\nfunction f(a, b) { return a + b * 2; }\nconst x = [1, 2, 3].map((n) => n * 2);\n```';
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 0);
+    try {
+      const r = await render(Array.from({ length: 300 }, () => block).join('\n\n'));
+      expect(r.doc.querySelectorAll('pre span[style], pre span[class]').length).toBeGreaterThan(300);
+    } finally {
+      clearInterval(timer);
+    }
+    expect(ticks).toBeGreaterThan(2);
+  });
+});
+
+describe('math', () => {
+  test('inline math', async () => {
+    const { doc } = await render('so $a^2$ here');
+    expect(doc.querySelector('p .katex')).not.toBeNull();
+  });
+
+  test('block math', async () => {
+    const { doc } = await render('$$\n\\frac{1}{2}\n$$');
+    expect(doc.querySelector('.katex-display')).not.toBeNull();
+  });
+
+  test('one-line block math', async () => {
+    const { doc } = await render('$$ x^2 $$');
+    expect(doc.querySelector('.katex-display')).not.toBeNull();
+  });
+
+  test('invalid LaTeX does not break', async () => {
+    const { doc } = await render('$\\frac{$ and the rest');
+    expect(doc.body.textContent).toContain('the rest');
+  });
+
+  test('a plain dollar sign is not math', async () => {
+    for (const src of ['costs $5 and $10', 'only one $ here', 'US$ 5 and US$ 6']) {
+      const { doc } = await render(src);
+      expect(doc.querySelector('.katex')).toBeNull();
+      expect(doc.body.textContent).toContain('$');
+    }
+  });
+
+  test('math next to ordinary prices', async () => {
+    const { doc } = await render('costs $5 and $10 or $x$');
+    expect(doc.querySelectorAll('.katex')).toHaveLength(1);
+    expect(doc.body.textContent).toContain('$5 and $10');
+  });
+
+  test('delimiters in code are not math', async () => {
+    const { doc } = await render('`$a^2$`\n\n```\n$b^2$\n\n$$\nc\n$$\n```\n\n    $$\n    d\n    $$');
+    expect(doc.querySelector('.katex')).toBeNull();
+    expect(doc.body.textContent).toContain('$a^2$');
+    expect(doc.body.textContent).toContain('$b^2$');
+  });
+
+  test('an escaped dollar is not math', async () => {
+    const { doc } = await render('\\$a\\$ and \\$b$');
+    expect(doc.querySelector('.katex')).toBeNull();
+  });
+
+  test('an unclosed block does not swallow the document', async () => {
+    const { doc } = await render('$$\nx\n\n# After\n\ntext');
+    expect(doc.querySelector('.katex')).toBeNull();
+    expect(doc.querySelector('h1')?.textContent).toBe('After');
+  });
+
+  test('many lines that open a block and never close it stay linear', { timeout: 15_000 }, async () => {
+    // Quadratic before: every line scanned to the end of the document.
+    const r = await render('$$a\n'.repeat(40_000) + 'end');
+    expect(r.doc.body.textContent).toContain('end');
+  });
+
+  describe('unclosed block openers scale linearly', () => {
+    // Parsing only, so that KaTeX's own (linear) cost does not hide the scan.
+    const parser = new MarkdownIt().use(mathPlugin);
+
+    /** Fastest of a few runs: the least disturbed by other work on the machine. */
+    function fastestParse(src: string): number {
+      let best = Infinity;
+      for (let run = 0; run < 5; run++) {
+        const start = performance.now();
+        parser.parse(src, {});
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    }
+
+    test.each([
+      ['at top level', (n: number) => '$$1\n'.repeat(n) + 'y\n'],
+      ['in a list item, before a lazy line', (n: number) => '- x\n' + '  $$1\n'.repeat(n) + 'y\n'],
+      ['in a blockquote, before a lazy line', (n: number) => '> x\n' + '> $$1\n'.repeat(n) + 'y\n'],
+      ['in a nested blockquote', (n: number) => '> > x\n' + '> > $$1\n'.repeat(n) + '> y\n'],
+    ])('%s', { timeout: 120_000 }, (_shape, doc) => {
+      fastestParse(doc(1_000)); // warm up the engine
+      const growth = () => fastestParse(doc(16_000)) / Math.max(fastestParse(doc(4_000)), 0.5);
+      // Four times the lines: about 4x when linear, 16x when quadratic. A second
+      // measurement only runs when the first was disturbed, and quadratic code
+      // fails both.
+      const first = growth();
+      expect(first < 10 ? first : Math.min(first, growth())).toBeLessThan(10);
+    });
+  });
+
+  test('a formula cannot draw far outside its place', async () => {
+    const { html, doc } = await render('$\\rule{500em}{500em}$ and $\\kern{300em}x$');
+    const styles = [...doc.querySelectorAll('[style]')].map((e) => e.getAttribute('style')).join(';');
+    expect(styles).not.toMatch(/(?:500|300)em/);
+    expect(html).toContain('katex');
+    expect(doc.body.textContent).toContain('and');
+  });
+
+  test('a formula cannot contain a blank line', async () => {
+    const { doc } = await render('$$\nx\n\ny\n$$');
+    expect(doc.querySelector('.katex')).toBeNull();
+  });
+
+  test('a formula cannot contain a line that opens another block', async () => {
+    const { doc } = await render('$$a\n$$b\nc$$');
+    expect(doc.querySelector('p')?.textContent).toBe('$$a');
+    expect(doc.querySelectorAll('.katex-display')).toHaveLength(1);
+    expect(doc.querySelector('.katex-display annotation')?.textContent).toBe('b\nc');
+  });
+
+  test('a formula ends where its container ends', async () => {
+    const { doc } = await render('- $$\n  x\ny\n\n> $$\n> x\n\n$$\nz');
+    expect(doc.querySelector('.katex')).toBeNull();
+    expect(doc.body.textContent).toContain('y');
+  });
+
+  test('math in a heading counts as heading text', async () => {
+    const r = await render('# Energy $E=mc^2$');
+    expect(r.headings[0].text).toContain('E=mc^2');
+    expect(r.doc.querySelector('h1 .katex')).not.toBeNull();
+  });
+
+  test('LaTeX that contains HTML stays inert', async () => {
+    const { doc, html } = await render(
+      '$<img src=x onerror=alert(1)>$ and\n\n$$\n<script>alert(2)</script>\n$$',
+    );
+    expect(doc.querySelector('img, script')).toBeNull();
+    expect(html).not.toMatch(/<img/i);
+  });
+
+  test('trust is off: no link, image or class from LaTeX', async () => {
+    const { doc, html } = await render(
+      '$\\href{javascript:alert(1)}{x}$ $\\url{http://evil}$ $\\includegraphics{http://evil/a.png}$ $\\htmlClass{evil}{y}$',
+    );
+    expect(doc.querySelector('a, img')).toBeNull();
+    expect(doc.querySelector('.evil')).toBeNull();
+    expect(html).not.toMatch(/href\s*=|xlink:href/i);
+  });
+
+  test('author math, svg and style are still removed in a document with math', async () => {
+    const { doc } = await render(
+      '$x$\n\n<math><mi>a</mi></math>\n\n<svg><circle r="1"/></svg>\n\n<span style="color:red">s</span>\n\ntail',
+    );
+    expect(doc.querySelector('.katex')).not.toBeNull();
+    const own = [...doc.querySelectorAll('svg, math, [style]')].filter((el) => !el.closest('.katex'));
+    expect(own).toEqual([]);
+    expect(doc.body.textContent).toContain('tail');
+  });
+
+  test('a document without math does not contain KaTeX markup', async () => {
+    const { html } = await render('# Title\n\ntext $ not math');
+    expect(html).not.toContain('katex');
+  });
+});
+
+describe('mermaid', () => {
+  test('a mermaid block becomes a marker with the source', async () => {
+    const { doc } = await render('```mermaid\ngraph TD; A-->B\n```');
+    const pre = doc.querySelector('pre[data-mermaid]');
+    expect(pre).not.toBeNull();
+    expect(pre?.textContent).toBe('graph TD; A-->B\n');
+    expect(pre?.classList.contains('mermaid-source')).toBe(true);
+    expect(pre?.querySelector('span')).toBeNull();
+  });
+
+  test('a mermaid source with HTML stays text', async () => {
+    const { doc } = await render('```mermaid\n<img src=x onerror=alert(1)>\n```');
+    expect(doc.querySelector('img')).toBeNull();
+    expect(doc.querySelector('pre[data-mermaid]')?.textContent).toContain('<img');
+  });
+
+  test('the author cannot write a marker in raw HTML', async () => {
+    const { doc } = await render('<pre data-mermaid class="mermaid-source">graph TD; A-->B</pre>');
+    expect(doc.querySelector('[data-mermaid]')).toBeNull();
   });
 });
