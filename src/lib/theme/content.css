@@ -1,0 +1,486 @@
+/*
+ * Rendered Markdown. Every rule is scoped to `.md-content` and takes its values
+ * from the tokens, so a theme is only a set of variable values.
+ */
+
+.md-content {
+  box-sizing: content-box;
+  max-width: var(--measure);
+  margin-inline: auto;
+  padding: var(--space-7) var(--space-6) var(--space-8);
+  /*
+   * Nothing a document draws can leave its own column: formulas with negative
+   * sizes or huge offsets are cut at this edge instead of covering the window.
+   */
+  overflow: clip;
+
+  color: var(--fg);
+  font-family: var(--font-text);
+  font-size: var(--text-size);
+  line-height: var(--text-leading);
+  overflow-wrap: break-word;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+}
+
+.md-content > :first-child {
+  margin-top: 0;
+}
+
+.md-content > :last-child {
+  margin-bottom: 0;
+}
+
+.md-content [id] {
+  scroll-margin-top: var(--space-5);
+}
+
+/* Headings */
+
+.md-content :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.75em 0 0.6em;
+  color: var(--fg-strong);
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.md-content h1 {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+  font-size: 2em;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.md-content h2 {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+  font-size: 1.5em;
+  letter-spacing: -0.01em;
+}
+
+.md-content h3 {
+  font-size: 1.25em;
+}
+
+.md-content h4 {
+  font-size: 1.0625em;
+}
+
+.md-content h5 {
+  font-size: 1em;
+}
+
+.md-content h6 {
+  color: var(--muted);
+  font-size: 0.9375em;
+}
+
+/* Blocks */
+
+.md-content :is(p, ul, ol, blockquote, table, pre, details, figure, dl) {
+  margin: 0 0 1em;
+}
+
+.md-content p[align='center'] {
+  text-align: center;
+}
+
+.md-content p[align='right'] {
+  text-align: right;
+}
+
+.md-content hr {
+  height: 1px;
+  margin: 2em 0;
+  border: 0;
+  background: var(--border);
+}
+
+.md-content blockquote {
+  padding: 0 0 0 1em;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+.md-content blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.md-content blockquote blockquote {
+  margin-top: 0.5em;
+}
+
+/* Lists */
+
+.md-content :is(ul, ol) {
+  padding-left: 1.75em;
+}
+
+.md-content :is(ul, ol) :is(ul, ol) {
+  margin-bottom: 0;
+}
+
+.md-content li + li,
+.md-content li > :is(ul, ol) {
+  margin-top: 0.25em;
+}
+
+.md-content li > p {
+  margin-bottom: 0.5em;
+}
+
+.md-content li::marker {
+  color: var(--muted);
+}
+
+.md-content ol {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Task lists: the box stands where the bullet would be. It is disabled, since
+   the reader does not edit, but drawn as a normal box rather than greyed out. */
+
+/* Only task items lose their bullet: a list that mixes both keeps the others. */
+.md-content .task-list-item {
+  list-style: none;
+}
+
+.md-content .task-list-item-label {
+  cursor: default;
+}
+
+.md-content .task-list-item-checkbox {
+  appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  width: 1em;
+  height: 1em;
+  margin: 0 0 0 -1.5em;
+  margin-inline-end: 0.5em;
+  border: 1.5px solid var(--control);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  vertical-align: -0.125em;
+  opacity: 1;
+  cursor: default;
+}
+
+.md-content .task-list-item-checkbox:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.md-content .task-list-item-checkbox:checked::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 100% no-repeat;
+}
+
+/* High contrast replaces the theme colors: the system's own box stays legible. */
+@media (forced-colors: active) {
+  .md-content .task-list-item-checkbox {
+    appearance: auto;
+  }
+
+  .md-content .task-list-item-checkbox:checked::before {
+    content: none;
+  }
+}
+
+/* Inline text */
+
+.md-content a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color var(--duration) var(--ease-out);
+}
+
+.md-content a:hover {
+  text-decoration-color: currentColor;
+}
+
+.md-content a:focus-visible {
+  border-radius: var(--radius-sm);
+}
+
+.md-content :is(strong, b) {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.md-content :is(del, s) {
+  color: var(--muted);
+}
+
+.md-content :is(sub, sup) {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.md-content :is(code, kbd, samp) {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+.md-content :not(pre) > code {
+  padding: 0.125em 0.375em;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-decoration-break: clone;
+}
+
+.md-content kbd {
+  display: inline-block;
+  padding: 0.05em 0.45em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--border);
+  color: var(--fg-strong);
+  font-size: 0.8125em;
+  line-height: 1.5;
+}
+
+.md-content mark {
+  padding: 0 0.15em;
+  border-radius: 2px;
+  background: var(--selection);
+  color: inherit;
+}
+
+/* Code blocks. The block scrolls sideways on its own; the copy button shows on
+   hover or keyboard focus. */
+
+.md-content pre {
+  position: relative;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  line-height: 1.55;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+  scrollbar-width: thin;
+}
+
+/* A block with a <code> child (every fenced block, highlighted or not): the code
+   and the button sit side by side, so the button can stay in the top right
+   corner while the code scrolls under it. */
+.md-content pre:has(> code) {
+  display: flex;
+  align-items: flex-start;
+}
+
+.md-content pre > code {
+  flex: 1 0 auto;
+  padding: 0.85em 1.15em;
+  background: none;
+  font-size: 1em;
+}
+
+/* Any other block keeps normal flow, so inline markup in a <pre> written in
+   HTML stays on its lines: a diagram's source while it is not drawn, or
+   preformatted text. */
+.md-content pre:not(:has(> code)) {
+  padding: 0.85em 1.15em;
+}
+
+.md-content .shiki,
+.md-content .shiki span {
+  color: var(--shiki-light);
+}
+
+:root[data-theme='dark'] .md-content .shiki,
+:root[data-theme='dark'] .md-content .shiki span {
+  color: var(--shiki-dark);
+}
+
+.md-content .copy-button {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--duration) var(--ease-out),
+    color var(--duration) var(--ease-out);
+}
+
+.md-content pre:has(> code) > .copy-button {
+  position: sticky;
+  right: var(--space-2);
+  flex: none;
+  margin: var(--space-2) 0 0 calc(-1.75rem - var(--space-2));
+}
+
+.md-content pre:not(:has(> code)) > .copy-button {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+}
+
+.md-content pre:hover > .copy-button,
+.md-content pre:focus-within > .copy-button {
+  opacity: 1;
+}
+
+.md-content .copy-button:hover {
+  color: var(--fg-strong);
+}
+
+.md-content .copy-button[data-copied] {
+  color: var(--accent);
+}
+
+@media (hover: none) {
+  .md-content .copy-button {
+    opacity: 1;
+  }
+}
+
+/* Tables: wide ones scroll inside their own box. */
+
+.md-content table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  scrollbar-width: thin;
+}
+
+.md-content :is(th, td) {
+  padding: 0.4em 0.85em;
+  border: 1px solid var(--border);
+  vertical-align: top;
+}
+
+/* Column alignment comes from the `align` attribute; without one, cells start
+   at the start edge (headers included). */
+.md-content :is(th, td):not([align]) {
+  text-align: start;
+}
+
+.md-content :is(th, td)[align='center'] {
+  text-align: center;
+}
+
+.md-content :is(th, td)[align='right'] {
+  text-align: right;
+}
+
+.md-content th {
+  background: var(--surface);
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+/* Media */
+
+.md-content img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  vertical-align: middle;
+}
+
+/* Footnotes */
+
+.md-content .footnote-ref a {
+  padding: 0 0.1em;
+  text-decoration: none;
+}
+
+.md-content .footnotes-sep {
+  margin-top: 3em;
+}
+
+.md-content .footnotes {
+  color: var(--muted);
+  font-size: 0.875em;
+}
+
+.md-content .footnotes-list {
+  padding-left: 1.5em;
+}
+
+.md-content .footnote-item p {
+  margin-bottom: 0.25em;
+}
+
+.md-content .footnote-backref {
+  text-decoration: none;
+}
+
+/* Details */
+
+.md-content details {
+  padding: 0.5em 1em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.md-content summary {
+  margin: -0.5em -1em;
+  padding: 0.5em 1em;
+  border-radius: var(--radius);
+  color: var(--fg-strong);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.md-content details[open] > summary {
+  margin-bottom: 0.5em;
+}
+
+.md-content details > :last-child:not(summary) {
+  margin-bottom: 0.25em;
+}
+
+/* Math: display formulas scroll sideways inside their own box and never spill
+   up or down. */
+
+.md-content .katex {
+  font-size: 1.1em;
+}
+
+.md-content .katex-display {
+  margin: 1.25em 0;
+  padding: 0.25em 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+
+/* Diagrams: centred, scaled down to the column. */
+
+.md-content .mermaid-diagram {
+  display: flex;
+  justify-content: center;
+  margin: 1.5em 0;
+  overflow: hidden;
+}
+
+.md-content .mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}

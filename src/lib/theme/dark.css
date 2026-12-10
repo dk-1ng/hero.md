@@ -1,0 +1,15 @@
+/* Dark theme: neutral charcoal page, soft light text, the same blue lifted. Values only. */
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #1f2023;
+  --fg: #d2d4d8;
+  --fg-strong: #eef0f2;
+  --muted: #9a9ea5;
+  --border: #36383d;
+  --surface: #27292d;
+  --accent: #7cb0ee;
+  --control: #7d8188;
+  --selection: #2c4466;
+}

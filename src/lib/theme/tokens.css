@@ -1,0 +1,80 @@
+/*
+ * Design tokens shared by the reading view and the interface around it.
+ *
+ * This file defines every variable. Values that do not depend on the theme are
+ * set here; color values are assigned by light.css and dark.css, keyed on
+ * `data-theme` on <html> (set by theme.svelte.ts):
+ *
+ *   --bg          page ground
+ *   --fg          running text
+ *   --fg-strong   headings and emphasis that must stand out
+ *   --muted       secondary text: quotes, captions, footnotes, metadata
+ *   --border      hairlines: rules, table grid, code block edges
+ *   --surface     raised ground: code, table headers, keys
+ *   --accent      links, focus, checked boxes, active states
+ *   --control     edge of small controls (checkboxes); at least 3:1 on --bg
+ *   --selection   selected text
+ */
+
+:root {
+  /* Type. System faces only: no network fonts, nothing to download. */
+  --font-text: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-ui: 'Segoe UI Variable Small', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+
+  --text-size: 1rem;
+  --text-leading: 1.65;
+  --ui-size: 0.8125rem;
+
+  /* Reading column: about 72 characters of running text. */
+  --measure: 72ch;
+
+  /* Spacing scale, in rem so that zoom scales it with the text. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  --radius-sm: 3px;
+  --radius: 6px;
+
+  --duration: 120ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Until the theme module has run, the browser follows the system. */
+:root:not([data-theme]) {
+  color-scheme: light dark;
+}
+
+/*
+ * The ground is painted only once a theme is applied. Before that the window
+ * keeps the browser's own canvas, which already follows the system scheme, so
+ * a dark system never flashes white at startup.
+ */
+:root[data-theme] {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration: 0ms;
+  }
+}
