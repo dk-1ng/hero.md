@@ -49,6 +49,27 @@ describe('mermaid wiring', () => {
     expect(config.theme).toBe('dark');
   });
 
+  test('lays diagrams out with dagre, because the default layout (ELK) is not in the build', async () => {
+    const c = mount('<pre data-mermaid>flowchart LR; A-->B</pre>');
+    await enhance(c, { theme: 'light', copyLabel: 'Copy' });
+    expect(mermaid.initialize.mock.calls[0][0].layout).toBe('dagre');
+  });
+
+  test('uses neutral greys and the Windows UI font, not Mermaid defaults', async () => {
+    for (const theme of ['light', 'dark'] as const) {
+      mermaid.initialize.mockReset();
+      const c = mount('<pre data-mermaid>flowchart LR; A-->B</pre>');
+      await enhance(c, { theme, copyLabel: 'Copy' });
+      const config = mermaid.initialize.mock.calls[0][0];
+      expect(config.fontFamily).toMatch(/^"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",/);
+      expect(config.fontFamily).not.toMatch(/trebuchet/i);
+      expect(config.themeVariables.fontFamily).toBe(config.fontFamily);
+      expect(config.themeVariables.primaryColor).toBe(theme === 'dark' ? '#27292d' : '#f7f8f9');
+      expect(config.themeVariables.background).toBe(theme === 'dark' ? '#1f2023' : '#ffffff');
+      document.body.replaceChildren();
+    }
+  });
+
   test('replaces the source with the diagram and removes script from it', async () => {
     const c = mount('<pre class="mermaid-source" data-mermaid>graph TD; A-->B</pre>');
     await enhance(c, { theme: 'light', copyLabel: 'Copy' });

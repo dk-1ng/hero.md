@@ -16,6 +16,29 @@ describe('GFM features', () => {
     expect(doc.querySelectorAll('th')).toHaveLength(2);
   });
 
+  test('table column alignment survives as the align attribute, without style', async () => {
+    const { doc } = await render('| a | b | c | d |\n|:--|:-:|--:|---|\n| 1 | 2 | 3 | 4 |');
+    const aligns = (sel: string) => [...doc.querySelectorAll(sel)].map((c) => c.getAttribute('align'));
+    expect(aligns('th')).toEqual(['left', 'center', 'right', null]);
+    expect(aligns('td')).toEqual(['left', 'center', 'right', null]);
+    expect(doc.querySelector('[style]')).toBeNull();
+  });
+
+  test('author style and alignment tricks in table cells stay inert', async () => {
+    const { doc } = await render(
+      '<table><tr><td style="text-align:center" data-align="right" data-hero-align="right" align="bogus">x</td>' +
+        '<td style="position:fixed">y</td></tr></table>\n\n' +
+        '| a |\n|:-:|\n| <span style="text-align:right">b</span> |',
+    );
+    expect(doc.querySelector('[style]')).toBeNull();
+    const [first, second] = [...doc.querySelectorAll('table:first-of-type td')];
+    expect(first.getAttribute('data-align')).toBeNull();
+    expect(first.getAttribute('data-hero-align')).toBeNull();
+    expect(second.getAttribute('align')).toBeNull();
+    const generated = doc.querySelectorAll('table')[1];
+    expect(generated.querySelector('th')?.getAttribute('align')).toBe('center');
+  });
+
   test('task list', async () => {
     const { doc } = await render('- [x] a\n- [ ] b');
     const boxes = doc.querySelectorAll('input[type=checkbox]');

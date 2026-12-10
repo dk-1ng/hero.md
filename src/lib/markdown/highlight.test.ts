@@ -14,6 +14,41 @@ describe('highlightCode', () => {
     expect(html).toContain('--shiki-dark');
   });
 
+  test('every token colour reaches 4.5:1 on the code surfaces of both themes', async () => {
+    const { highlightCode } = await import('./highlight');
+    const sample = [
+      '// a comment',
+      'import { x } from "mod";',
+      'export default class A extends B {',
+      '  static N = 42;',
+      '  run(a: string, b = /re+/g): void { return this.go(`t ${a}`, true, null); }',
+      '}',
+      'const el = <div className="c">text</div>;',
+    ].join('\n');
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      const lin = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const ratio = (a: string, b: string) => {
+      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    const surfaces = { light: ['#f7f8f9', '#ffffff'], dark: ['#27292d', '#1e1e1e'] };
+    for (const lang of ['tsx', 'rust', 'css', 'json', 'yaml']) {
+      const html = (await highlightCode(lang === 'tsx' ? sample : '// a comment\nconst a = 1', lang))!;
+      for (const theme of ['light', 'dark'] as const) {
+        const colors = new Set(
+          [...html.matchAll(new RegExp(`--shiki-${theme}:(#[0-9a-fA-F]{6})`, 'g'))].map((m) => m[1]),
+        );
+        expect(colors.size, `${lang} ${theme}`).toBeGreaterThan(0);
+        for (const color of colors)
+          for (const surface of surfaces[theme])
+            expect(ratio(color, surface), `${lang} ${theme} ${color} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   test('knows common aliases', async () => {
     const { highlightCode } = await import('./highlight');
     expect(await highlightCode('let a = 1', 'ts')).not.toBeNull();

@@ -80,6 +80,66 @@ function addCopyButton(pre: HTMLElement, label: string): void {
   button.title = label;
 }
 
+/**
+ * Mermaid's palette and font, matched to the app's themes (the values of
+ * `--bg`, `--fg`, `--muted`, `--border`, `--surface`, `--control` and `--accent`
+ * in theme/light.css and dark.css): neutral greys, one ink blue, the system UI font.
+ * Mermaid draws into SVG text, which cannot read the page's CSS variables.
+ */
+const DIAGRAM_FONT = '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+
+const DIAGRAM_COLORS = {
+  light: { bg: '#ffffff', fg: '#333333', strong: '#1f1f1f', muted: '#6b6b6b', border: '#e3e5e8', surface: '#f7f8f9', control: '#8a8f96', accent: '#2a64a8' },
+  dark: { bg: '#1f2023', fg: '#d2d4d8', strong: '#eef0f2', muted: '#9a9ea5', border: '#36383d', surface: '#27292d', control: '#7d8188', accent: '#7cb0ee' },
+} as const;
+
+export function diagramThemeVariables(theme: EnhanceOptions['theme']): Record<string, string> {
+  const c = DIAGRAM_COLORS[theme];
+  return {
+    fontFamily: DIAGRAM_FONT,
+    fontSize: '14px',
+    background: c.bg,
+    textColor: c.fg,
+    primaryColor: c.surface,
+    primaryTextColor: c.strong,
+    primaryBorderColor: c.control,
+    secondaryColor: c.surface,
+    secondaryTextColor: c.fg,
+    secondaryBorderColor: c.control,
+    tertiaryColor: c.bg,
+    tertiaryTextColor: c.fg,
+    tertiaryBorderColor: c.border,
+    lineColor: c.muted,
+    mainBkg: c.surface,
+    nodeBorder: c.control,
+    nodeTextColor: c.strong,
+    clusterBkg: c.bg,
+    clusterBorder: c.border,
+    titleColor: c.strong,
+    edgeLabelBackground: c.bg,
+    labelBackground: c.bg,
+    labelTextColor: c.fg,
+    noteBkgColor: c.surface,
+    noteTextColor: c.fg,
+    noteBorderColor: c.border,
+    actorBkg: c.surface,
+    actorBorder: c.control,
+    actorTextColor: c.strong,
+    actorLineColor: c.muted,
+    signalColor: c.muted,
+    signalTextColor: c.fg,
+    labelBoxBkgColor: c.surface,
+    labelBoxBorderColor: c.border,
+    activationBkgColor: c.border,
+    activationBorderColor: c.control,
+    sequenceNumberColor: c.bg,
+    arrowheadColor: c.muted,
+    altBackground: c.surface,
+    errorBkgColor: c.surface,
+    errorTextColor: c.fg,
+  };
+}
+
 /** Mermaid's output is author-influenced: drop anything that could run. */
 function toDiagram(svg: string): DocumentFragment {
   const doc = new DOMParser().parseFromString(svg, 'text/html');
@@ -131,6 +191,11 @@ async function drawDiagrams(
       securityLevel: 'strict',
       theme: theme === 'dark' ? 'dark' : 'default',
       suppressErrorRendering: true,
+      // Mermaid's own default is ELK, which is not in the build (see elk-stub.ts).
+      // Diagrams that ask for `layout: elk` themselves still fail and keep their source.
+      layout: 'dagre',
+      fontFamily: DIAGRAM_FONT,
+      themeVariables: diagramThemeVariables(theme),
     });
   } catch {
     return; // the sources stay visible

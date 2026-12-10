@@ -33,6 +33,8 @@ export type RenderEnv = {
   marker: string;
   /** Per-render attribute name that marks placeholders; an author cannot guess it. */
   fill: string;
+  /** Per-render attribute name that carries the alignment of a generated table cell. */
+  align: string;
   fills: Fill[];
   /** Records a placeholder and returns the attribute that marks it in the HTML. */
   reserve(fill: Fill): string;
@@ -89,6 +91,21 @@ md.core.ruler.push('hero_headings', (state) => {
     const text = visibleText(tokens[i + 1]?.children ?? null).replace(/\s+/g, ' ').trim();
     open.attrSet(env.marker, String(env.headings.length));
     env.headings.push({ level, text });
+  }
+});
+
+// markdown-it writes column alignment as an inline style, which the sanitizer
+// removes. Only the cells it generates carry the alignment, in a per-render
+// attribute that an author cannot guess; it becomes the `align` attribute after
+// sanitizing. Author style stays removed.
+const ALIGNMENTS = new Set(['left', 'center', 'right']);
+md.core.ruler.push('hero_table_align', (state) => {
+  const env = state.env as unknown as RenderEnv;
+  for (const token of state.tokens) {
+    if (token.type !== 'th_open' && token.type !== 'td_open') continue;
+    const value = /^text-align:(\w+)$/.exec(String(token.attrGet('style') ?? ''))?.[1];
+    token.attrs = (token.attrs ?? []).filter(([name]) => name !== 'style');
+    if (value && ALIGNMENTS.has(value)) token.attrSet(env.align, value);
   }
 });
 
@@ -228,10 +245,11 @@ export async function renderMarkdown(
     headings: [],
     marker: `data-hero-${crypto.randomUUID()}`,
     fill,
+    align: `data-hero-${crypto.randomUUID()}`,
     fills,
     reserve: (item) => `${fill}="${fills.push(item) - 1}"`,
   };
-  const body = sanitize(md.render(stripFrontMatter(source), env), [env.marker, fill]);
+  const body = sanitize(md.render(stripFrontMatter(source), env), [env.marker, fill, env.align]);
 
   // Everything below goes through DOM APIs, so no value can introduce markup.
   // Ids already in the document (footnotes, author HTML) are not handed out again.
@@ -241,6 +259,12 @@ export async function renderMarkdown(
     const heading = headings[Number(el.getAttribute(env.marker))];
     el.removeAttribute(env.marker);
     if (heading) el.id = heading.id;
+  }
+
+  for (const cell of body.querySelectorAll(`[${CSS.escape(env.align)}]`)) {
+    const value = cell.getAttribute(env.align) ?? '';
+    cell.removeAttribute(env.align);
+    if (ALIGNMENTS.has(value)) cell.setAttribute('align', value);
   }
 
   const { resolveImage } = opts;

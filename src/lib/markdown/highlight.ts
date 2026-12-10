@@ -3,7 +3,7 @@ import type { HighlighterCore } from 'shiki/core';
 /** Blocks longer than this stay plain: tokenizing them would freeze the window. */
 export const MAX_HIGHLIGHT_CHARS = 100_000;
 
-const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
+const THEMES = { light: 'github-light-high-contrast', dark: 'github-dark-default' } as const;
 
 /**
  * The languages that are offered, by name. A fixed list instead of every grammar
@@ -115,8 +115,8 @@ function getHighlighter(): Promise<HighlighterCore> {
       await Promise.all([
         import('shiki/core'),
         import('shiki/engine/javascript'),
-        import('shiki/themes/github-light.mjs'),
-        import('shiki/themes/github-dark.mjs'),
+        import('shiki/themes/github-light-high-contrast.mjs'),
+        import('shiki/themes/github-dark-default.mjs'),
       ]);
     return createHighlighterCore({
       themes: [light.default, dark.default],
