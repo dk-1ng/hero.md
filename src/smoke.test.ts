@@ -13,8 +13,13 @@ async function loadWithLanguage(language: string) {
   vi.resetModules();
   vi.stubGlobal('navigator', { language });
   try {
-    const { t: active } = await import('./lib/i18n');
-    return { active, en: (await import('./lib/i18n/en')).default, ptBR: (await import('./lib/i18n/pt-BR')).default };
+    const { t: active, locale } = await import('./lib/i18n');
+    return {
+      active,
+      locale,
+      en: (await import('./lib/i18n/en')).default,
+      ptBR: (await import('./lib/i18n/pt-BR')).default,
+    };
   } finally {
     vi.unstubAllGlobals();
   }
@@ -36,9 +41,11 @@ test('the app name is hero.md in every locale', () => {
 test.each(['pt', 'pt-BR', 'pt-PT'])('language %s selects pt-BR', async (language) => {
   const loaded = await loadWithLanguage(language);
   expect(loaded.active).toBe(loaded.ptBR);
+  expect(loaded.locale).toBe('pt-BR');
 });
 
 test.each(['en-US', 'fr', 'ar'])('language %s selects en', async (language) => {
   const loaded = await loadWithLanguage(language);
   expect(loaded.active).toBe(loaded.en);
+  expect(loaded.locale).toBe('en');
 });

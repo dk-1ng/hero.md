@@ -1,0 +1,113 @@
+/**
+ * The interface's only access to files. Version 1 only reads; saving can be
+ * added here later without touching the code that uses it.
+ */
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+
+export interface DocumentFile {
+  path: string;
+  text: string;
+  modifiedMs: number;
+  size: number;
+}
+
+export interface TreeNode {
+  name: string;
+  path: string;
+  kind: 'dir' | 'file';
+  children: TreeNode[];
+  truncated: boolean;
+}
+
+/** What the shell's commands reject with. */
+export interface FsError {
+  kind: 'notFound' | 'io' | 'tooLarge';
+  message: string;
+}
+
+export interface FileSystem {
+  read(path: string): Promise<DocumentFile>;
+  listTree(root: string): Promise<TreeNode>;
+  /** Reports changes to one file until the returned function is called. */
+  watchDocument(path: string, cb: (kind: 'modified' | 'removed') => void): Promise<() => void>;
+  /** Reports changes under a folder until the returned function is called. */
+  watchTree(root: string, cb: () => void): Promise<() => void>;
+  toAssetUrl(absPath: string): string;
+}
+
+export function isFsError(value: unknown): value is FsError {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as FsError).kind === 'string' &&
+    typeof (value as FsError).message === 'string'
+  );
+}
+
+/**
+ * Listens to `event` on this window only, then starts the shell's watcher.
+ * The shell keeps one watcher of each kind per window (the latest call wins);
+ * the listener is what this side stops. Events for another path are ignored,
+ * since a superseded watcher may still have one in flight.
+ */
+async function watch<P>(
+  event: string,
+  accept: (payload: P) => boolean,
+  cb: (payload: P) => void,
+  start: () => Promise<unknown>,
+): Promise<() => void> {
+  const unlisten = await getCurrentWebviewWindow().listen<P>(event, ({ payload }) => {
+    if (accept(payload)) cb(payload);
+  });
+  try {
+    await start();
+  } catch (error) {
+    unlisten();
+    throw error;
+  }
+  return unlisten;
+}
+
+export const fs: FileSystem = {
+  read: (path) => invoke<DocumentFile>('read_document', { path }),
+
+  listTree: (root) => invoke<TreeNode>('list_tree', { root }),
+
+  watchDocument: (path, cb) =>
+    watch<{ path: string; kind: 'modified' | 'removed' }>(
+      'doc-changed',
+      (payload) => payload.path === path,
+      (payload) => cb(payload.kind),
+      () => invoke('watch_document', { path }),
+    ),
+
+  watchTree: (root, cb) =>
+    watch<{ root: string }>(
+      'tree-changed',
+      (payload) => payload.root === root,
+      () => cb(),
+      () => invoke('watch_tree', { root }),
+    ),
+
+  toAssetUrl: (absPath) => convertFileSrc(absPath),
+};
+
+/**
+ * The absolute path of `relative` (as written in a document, with `/` or `\`)
+ * seen from the folder of `fromFile`. A leading separator means the root of
+ * the document's drive. A query or fragment is not part of a file name.
+ */
+export function resolvePath(fromFile: string, relative: string): string {
+  const [base] = relative.split(/[?#]/, 1);
+  const parts = fromFile.split(/[\\/]+/);
+  const drive = parts.shift() ?? '';
+  parts.pop(); // the file name
+  const segments = /^[\\/]/.test(base) ? [] : parts;
+  for (const segment of base.split(/[\\/]+/)) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') segments.pop();
+    else segments.push(segment);
+  }
+  return [drive, ...segments].join('\\');
+}

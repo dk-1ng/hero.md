@@ -1,0 +1,131 @@
+/**
+ * The document of a window: which file, its text, and how it stands on disk.
+ * Views (the reader now, an editor later) only receive the text from here.
+ */
+import { isFsError, type FileSystem } from '../platform/fs';
+
+export type DocStatus = 'empty' | 'loading' | 'ready' | 'missing' | 'error';
+
+export interface DocumentState {
+  readonly path: string | null;
+  readonly source: string;
+  readonly status: DocStatus;
+  readonly error: string | null;
+  /** Reads the file, watches it, and tells the shell this window shows it. */
+  open(path: string): Promise<void>;
+  close(): void;
+}
+
+/**
+ * `notifyShell` is told which document the window shows (null: none), so that
+ * opening that file again brings this window forward.
+ */
+export function createDocument(
+  fs: FileSystem,
+  notifyShell?: (path: string | null) => unknown,
+): DocumentState {
+  let path = $state<string | null>(null);
+  let source = $state('');
+  let status = $state<DocStatus>('empty');
+  let error = $state<string | null>(null);
+
+  /** Incremented by every open and close: work started for an older one is dropped. */
+  let generation = 0;
+  /** Incremented by every read: only the latest read of a document is applied. */
+  let readCount = 0;
+  let stopWatching: (() => void) | null = null;
+
+  const unwatch = () => {
+    stopWatching?.();
+    stopWatching = null;
+  };
+
+  const tell = (value: string | null) => {
+    // The window works without the registry; a failed notice changes nothing here.
+    void Promise.resolve(notifyShell?.(value)).catch(() => {});
+  };
+
+  /** Reads the current file and applies the result, unless a newer read or open came first. */
+  async function load(gen: number, target: string, keepContent: boolean): Promise<void> {
+    const read = ++readCount;
+    const current = () => gen === generation && read === readCount;
+    try {
+      const file = await fs.read(target);
+      if (!current()) return;
+      source = file.text;
+      status = 'ready';
+      error = null;
+    } catch (e) {
+      if (!current()) return;
+      if (isFsError(e) && e.kind === 'notFound') {
+        // Moved or deleted: whatever was on screen stays there.
+        status = 'missing';
+        error = null;
+      } else {
+        status = 'error';
+        error = isFsError(e) ? e.message : String(e);
+        if (!keepContent) source = '';
+      }
+    }
+  }
+
+  async function open(target: string): Promise<void> {
+    const gen = ++generation;
+    unwatch();
+    path = target;
+    source = '';
+    status = 'loading';
+    error = null;
+
+    // Watching starts before the first read, so a change in between is not lost.
+    const watching = fs
+      .watchDocument(target, (kind) => {
+        if (gen !== generation) return;
+        if (kind === 'removed') {
+          readCount++; // a reload still under way would bring back a stale state
+          status = 'missing';
+        } else {
+          void load(gen, target, true);
+        }
+      })
+      .then(
+        (stop) => {
+          if (gen === generation) stopWatching = stop;
+          else stop();
+        },
+        // Without a watcher the document is still readable; it just does not reload.
+        () => {},
+      );
+
+    await load(gen, target, false);
+    await watching;
+    if (gen === generation) tell(target);
+  }
+
+  function close(): void {
+    generation++;
+    unwatch();
+    path = null;
+    source = '';
+    status = 'empty';
+    error = null;
+    tell(null);
+  }
+
+  return {
+    get path() {
+      return path;
+    },
+    get source() {
+      return source;
+    },
+    get status() {
+      return status;
+    },
+    get error() {
+      return error;
+    },
+    open,
+    close,
+  };
+}

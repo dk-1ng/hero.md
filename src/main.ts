@@ -6,5 +6,8 @@ import './lib/theme/content.css';
 import './lib/theme/theme.svelte';
 import { mount } from 'svelte';
 import App from './App.svelte';
+import { locale } from './lib/i18n';
+
+document.documentElement.lang = locale;
 
 mount(App, { target: document.getElementById('app')! });

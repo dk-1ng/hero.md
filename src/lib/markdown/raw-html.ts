@@ -61,7 +61,7 @@ const SWALLOWING = new Set([
 ]);
 
 /** Elements without a closing tag. */
-const VOID = new Set([
+export const VOID = new Set([
   'area',
   'base',
   'br',

@@ -1,5 +1,5 @@
 import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
-import type { RenderEnv } from './pipeline';
+import type { RenderEnv } from './parse';
 import { createSlicer } from './slice';
 
 /**

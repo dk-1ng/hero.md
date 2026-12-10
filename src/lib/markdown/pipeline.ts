@@ -1,136 +1,36 @@
-import MarkdownIt from 'markdown-it';
-import type { Token } from 'markdown-it';
-import { footnote } from '@mdit/plugin-footnote';
-import { tasklist } from '@mdit/plugin-tasklist';
 import { highlightCode } from './highlight';
-import { loadMathStyles, mathPlugin, renderMath } from './math';
-import { rawHtml } from './raw-html';
+import { loadMathStyles, renderMath } from './math';
+import type { Fill, ParsedHeading, ParsedMarkdown } from './parse';
 import { sanitize } from './sanitize';
 import { createSlicer } from './slice';
 
-export interface Heading {
-  level: 1 | 2 | 3 | 4 | 5 | 6;
-  text: string;
+export type { Fill, ParsedMarkdown } from './parse';
+
+export interface Heading extends ParsedHeading {
   id: string;
 }
 export interface RenderOptions {
   resolveImage?: (src: string) => string;
+  /**
+   * Runs the Markdown half somewhere else, such as a worker. By default it runs
+   * here, in one go; the rest of the pipeline always runs here, in slices.
+   */
+  parse?: (source: string) => Promise<ParsedMarkdown>;
+  /** Stops the render between slices; the promise then rejects with the signal's reason. */
+  signal?: AbortSignal;
 }
 export interface RenderResult {
   html: string;
   headings: Heading[];
 }
-
-/** Something the Markdown half leaves as a placeholder, for the second half to fill in. */
-export type Fill =
-  | { kind: 'code'; code: string; lang: string }
-  | { kind: 'mermaid'; code: string }
-  | { kind: 'math'; tex: string; display: boolean };
-
-export type RenderEnv = {
-  headings: Omit<Heading, 'id'>[];
-  /** Per-render attribute name that marks headings; an author cannot guess it. */
-  marker: string;
-  /** Per-render attribute name that marks placeholders; an author cannot guess it. */
-  fill: string;
-  /** Per-render attribute name that carries the alignment of a generated table cell. */
-  align: string;
-  fills: Fill[];
-  /** Records a placeholder and returns the attribute that marks it in the HTML. */
-  reserve(fill: Fill): string;
-};
-
-const md = new MarkdownIt({ html: true, linkify: true });
-md.use(footnote);
-md.use(tasklist);
-md.use(rawHtml);
-md.use(mathPlugin);
-
-// Code blocks leave a plain placeholder: highlighting is asynchronous and its
-// output (inline styles) must not pass through the sanitizer's rules for authors.
-md.renderer.rules.fence = (tokens, idx, _options, env) => {
-  const { content, info } = tokens[idx];
-  const lang = info.trim().match(/^\S+/)?.[0] ?? '';
-  const attr = (env as RenderEnv).reserve(
-    lang.toLowerCase() === 'mermaid'
-      ? { kind: 'mermaid', code: content }
-      : { kind: 'code', code: content, lang },
-  );
-  return `<pre ${attr}><code>${md.utils.escapeHtml(content)}</code></pre>\n`;
-};
-
-/** Visible text of an inline token list, without Markdown or HTML markup. */
-function visibleText(tokens: Token[] | null): string {
-  let out = '';
-  for (const t of tokens ?? []) {
-    switch (t.type) {
-      case 'text':
-      case 'code_inline':
-      case 'math_inline':
-        out += t.content;
-        break;
-      case 'softbreak':
-      case 'hardbreak':
-        out += ' ';
-        break;
-      case 'image':
-        out += visibleText(t.children);
-        break;
-    }
-  }
-  return out;
+export interface RenderedDocument {
+  /** The rendered document, in an inert document of its own: nothing in it loads or runs. */
+  body: HTMLElement;
+  headings: Heading[];
 }
 
-md.core.ruler.push('hero_headings', (state) => {
-  const env = state.env as unknown as RenderEnv;
-  const tokens = state.tokens;
-  for (let i = 0; i < tokens.length; i++) {
-    const open = tokens[i];
-    if (open.type !== 'heading_open') continue;
-    const level = Number(open.tag.slice(1)) as Heading['level'];
-    const text = visibleText(tokens[i + 1]?.children ?? null).replace(/\s+/g, ' ').trim();
-    open.attrSet(env.marker, String(env.headings.length));
-    env.headings.push({ level, text });
-  }
-});
-
-// markdown-it writes column alignment as an inline style, which the sanitizer
-// removes. Only the cells it generates carry the alignment, in a per-render
-// attribute that an author cannot guess; it becomes the `align` attribute after
-// sanitizing. Author style stays removed.
+/** Values of the alignment marker that become the `align` attribute. */
 const ALIGNMENTS = new Set(['left', 'center', 'right']);
-md.core.ruler.push('hero_table_align', (state) => {
-  const env = state.env as unknown as RenderEnv;
-  for (const token of state.tokens) {
-    if (token.type !== 'th_open' && token.type !== 'td_open') continue;
-    const value = /^text-align:(\w+)$/.exec(String(token.attrGet('style') ?? ''))?.[1];
-    token.attrs = (token.attrs ?? []).filter(([name]) => name !== 'style');
-    if (value && ALIGNMENTS.has(value)) token.attrSet(env.align, value);
-  }
-});
-
-/** Returns the source without a leading front matter block. */
-function stripFrontMatter(source: string): string {
-  const start = source.charCodeAt(0) === 0xfeff ? 1 : 0;
-  const lineEnd = (from: number) => {
-    const nl = source.indexOf('\n', from);
-    return nl === -1 ? source.length : nl;
-  };
-  const isFence = (from: number, to: number) => source.slice(from, to).trimEnd() === '---';
-
-  let end = lineEnd(start);
-  if (!isFence(start, end)) return source;
-  let pos = end + 1;
-  // A blank line right after the opening fence means a rule followed by text, not YAML.
-  if (source.slice(pos, lineEnd(pos)).trim() === '') return source;
-  while (pos <= source.length) {
-    end = lineEnd(pos);
-    if (isFence(pos, end)) return source.slice(Math.min(end + 1, source.length));
-    if (end >= source.length) break;
-    pos = end + 1;
-  }
-  return source;
-}
 
 const slugOf = (text: string): string =>
   text
@@ -186,6 +86,25 @@ function parseTrusted(doc: Document, html: string): DocumentFragment {
   return template.content;
 }
 
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+}
+
+/** Resolves the sources of local images; any other non-web source is removed. */
+function resolveImages(root: Element, resolveImage: (src: string) => string): void {
+  for (const img of root.querySelectorAll('img[src]')) {
+    const src = img.getAttribute('src') ?? '';
+    if (isWebSource(src)) continue;
+    const decoded = decodeSource(src);
+    // Classified before and after decoding: `%5C%5Cserver` is a UNC path.
+    if (isRelativePath(src) && isRelativePath(decoded)) {
+      img.setAttribute('src', resolveImage(decoded));
+    } else {
+      img.removeAttribute('src');
+    }
+  }
+}
+
 /**
  * Replaces the placeholders left by the Markdown half with highlighted code,
  * Mermaid markers and formulas. This runs after sanitizing, on markup written by
@@ -193,14 +112,17 @@ function parseTrusted(doc: Document, html: string): DocumentFragment {
  * stays as strict for the author's HTML as it is for a document without code.
  * Whatever cannot be rendered keeps its plain placeholder.
  */
-async function fillPlaceholders(body: HTMLElement, env: RenderEnv): Promise<void> {
-  const doc = body.ownerDocument;
+async function fillPlaceholders(
+  placeholders: Element[],
+  parsed: ParsedMarkdown,
+  signal: AbortSignal | undefined,
+): Promise<void> {
   const code: { el: Element; code: string; lang: string }[] = [];
   const math: { el: Element; tex: string; display: boolean }[] = [];
 
-  for (const el of body.querySelectorAll(`[${CSS.escape(env.fill)}]`)) {
-    const item = env.fills[Number(el.getAttribute(env.fill))];
-    el.removeAttribute(env.fill);
+  for (const el of placeholders) {
+    const item: Fill | undefined = parsed.fills[Number(el.getAttribute(parsed.fill))];
+    el.removeAttribute(parsed.fill);
     if (item?.kind === 'mermaid') {
       el.setAttribute('class', 'mermaid-source');
       el.setAttribute('data-mermaid', '');
@@ -217,9 +139,10 @@ async function fillPlaceholders(body: HTMLElement, env: RenderEnv): Promise<void
 
   if (math.length > 0) {
     const [rendered] = await Promise.all([renderMath(math), loadMathStyles()]);
+    throwIfAborted(signal);
     math.forEach(({ el }, i) => {
       const html = rendered[i];
-      if (html !== null) el.replaceWith(parseTrusted(doc, html));
+      if (html !== null) el.replaceWith(parseTrusted(el.ownerDocument, html));
     });
   }
 
@@ -227,62 +150,77 @@ async function fillPlaceholders(body: HTMLElement, env: RenderEnv): Promise<void
   for (const { el, code: text, lang } of code) {
     const html = await highlightCode(text, lang);
     if (html !== null) {
-      const fragment = parseTrusted(doc, html);
+      const fragment = parseTrusted(el.ownerDocument, html);
       fragment.querySelector('code')?.setAttribute('class', `language-${lang}`);
       el.replaceWith(fragment);
     }
     await yieldIfLong();
+    throwIfAborted(signal);
   }
+}
+
+/**
+ * Renders a document into an inert body. Long documents are sanitized chunk by
+ * chunk, handing control back to the event loop between chunks, so that the
+ * window keeps answering while they render.
+ */
+export async function renderDocument(
+  source: string,
+  opts: RenderOptions = {},
+): Promise<RenderedDocument> {
+  const { resolveImage, signal } = opts;
+  throwIfAborted(signal);
+  const parsed = opts.parse
+    ? await opts.parse(source)
+    : (await import('./parse')).parseMarkdown(source);
+  throwIfAborted(signal);
+
+  const body = document.implementation.createHTMLDocument('').body;
+  const taken: string[] = [];
+  const headingElements: Element[] = [];
+  const placeholders: Element[] = [];
+  const keep = [parsed.marker, parsed.fill, parsed.align];
+  const yieldIfLong = createSlicer();
+
+  for (const chunk of parsed.chunks) {
+    const part = sanitize(chunk, keep);
+    // Everything below goes through DOM APIs, so no value can introduce markup.
+    for (const el of part.querySelectorAll('[id]')) taken.push(el.id);
+    headingElements.push(...part.querySelectorAll(`[${CSS.escape(parsed.marker)}]`));
+    placeholders.push(...part.querySelectorAll(`[${CSS.escape(parsed.fill)}]`));
+    for (const cell of part.querySelectorAll(`[${CSS.escape(parsed.align)}]`)) {
+      const value = cell.getAttribute(parsed.align) ?? '';
+      cell.removeAttribute(parsed.align);
+      if (ALIGNMENTS.has(value)) cell.setAttribute('align', value);
+    }
+    if (resolveImage) resolveImages(part, resolveImage);
+    // Parsed on its own, a chunk loses its leading whitespace, which parsed as
+    // part of the whole would have been a text node. Put it back.
+    const lead = /^[\t\n\f\r ]*/.exec(chunk)?.[0] ?? '';
+    if (lead !== '' && body.hasChildNodes()) body.append(lead);
+    body.append(...part.childNodes);
+    await yieldIfLong();
+    throwIfAborted(signal);
+  }
+
+  // Ids already in the document (footnotes, author HTML) are not handed out again.
+  const allocate = createIdAllocator(taken);
+  const headings: Heading[] = parsed.headings.map((h) => ({ ...h, id: allocate(h.text) }));
+  for (const el of headingElements) {
+    const heading = headings[Number(el.getAttribute(parsed.marker))];
+    el.removeAttribute(parsed.marker);
+    if (heading) el.id = heading.id;
+  }
+
+  await fillPlaceholders(placeholders, parsed, signal);
+
+  return { body, headings };
 }
 
 export async function renderMarkdown(
   source: string,
   opts: RenderOptions = {},
 ): Promise<RenderResult> {
-  const fills: Fill[] = [];
-  const fill = `data-hero-${crypto.randomUUID()}`;
-  const env: RenderEnv = {
-    headings: [],
-    marker: `data-hero-${crypto.randomUUID()}`,
-    fill,
-    align: `data-hero-${crypto.randomUUID()}`,
-    fills,
-    reserve: (item) => `${fill}="${fills.push(item) - 1}"`,
-  };
-  const body = sanitize(md.render(stripFrontMatter(source), env), [env.marker, fill, env.align]);
-
-  // Everything below goes through DOM APIs, so no value can introduce markup.
-  // Ids already in the document (footnotes, author HTML) are not handed out again.
-  const allocate = createIdAllocator([...body.querySelectorAll('[id]')].map((el) => el.id));
-  const headings: Heading[] = env.headings.map((h) => ({ ...h, id: allocate(h.text) }));
-  for (const el of body.querySelectorAll(`[${CSS.escape(env.marker)}]`)) {
-    const heading = headings[Number(el.getAttribute(env.marker))];
-    el.removeAttribute(env.marker);
-    if (heading) el.id = heading.id;
-  }
-
-  for (const cell of body.querySelectorAll(`[${CSS.escape(env.align)}]`)) {
-    const value = cell.getAttribute(env.align) ?? '';
-    cell.removeAttribute(env.align);
-    if (ALIGNMENTS.has(value)) cell.setAttribute('align', value);
-  }
-
-  const { resolveImage } = opts;
-  if (resolveImage) {
-    for (const img of body.querySelectorAll('img[src]')) {
-      const src = img.getAttribute('src') ?? '';
-      if (isWebSource(src)) continue;
-      const decoded = decodeSource(src);
-      // Classified before and after decoding: `%5C%5Cserver` is a UNC path.
-      if (isRelativePath(src) && isRelativePath(decoded)) {
-        img.setAttribute('src', resolveImage(decoded));
-      } else {
-        img.removeAttribute('src');
-      }
-    }
-  }
-
-  await fillPlaceholders(body, env);
-
+  const { body, headings } = await renderDocument(source, opts);
   return { html: body.innerHTML, headings };
 }
