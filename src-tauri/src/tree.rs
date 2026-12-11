@@ -70,6 +70,28 @@ pub(crate) fn is_ignored_dir(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules" || name == "target"
 }
 
+/// Whether Windows marks the entry hidden (`FILE_ATTRIBUTE_HIDDEN`), as it
+/// does `AppData` and `$Recycle.Bin`. Hidden folders are left out like
+/// dot-folders: they are where programs keep caches that change all the time.
+pub(crate) fn is_hidden(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// `is_hidden` for a path; a path that cannot be read is not hidden.
+pub(crate) fn is_hidden_path(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| is_hidden(&meta))
+}
+
 /// Symbolic links and junctions are never followed.
 /// `FileType::is_symlink` also reports junctions on Windows (name-surrogate
 /// reparse tags). Other reparse points, such as OneDrive placeholders, are
@@ -154,7 +176,8 @@ fn scan(root: &Path, limits: &Limits) -> Result<(Vec<RawDir>, bool), AppError> {
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             if file_type.is_dir() {
-                if is_ignored_dir(&name) {
+                // The entry's metadata comes with the listing on Windows: no extra call.
+                if is_ignored_dir(&name) || entry.metadata().is_ok_and(|meta| is_hidden(&meta)) {
                     continue;
                 }
                 let child = dirs.len();
@@ -265,7 +288,7 @@ pub async fn list_tree(root: String) -> Result<TreeNode, AppError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::path::PathBuf;
 
@@ -275,6 +298,16 @@ mod tests {
         let path = root.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "x").unwrap();
+    }
+
+    /// Gives a file or folder the Windows hidden attribute, as `AppData` has.
+    pub(crate) fn hide(path: &Path) {
+        let status = std::process::Command::new("attrib")
+            .arg("+h")
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "attrib +h {}", path.display());
     }
 
     fn names(node: &TreeNode) -> Vec<&str> {
@@ -326,6 +359,24 @@ mod tests {
         touch(dir.path(), ".git/y.md");
         touch(dir.path(), "target/z.md");
         assert_eq!(names(&tree(dir.path())), ["a.md"]);
+    }
+
+    #[test]
+    fn ignores_folders_with_the_hidden_attribute() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "a.md");
+        touch(dir.path(), "AppData/x.md");
+        touch(dir.path(), "shown/y.md");
+        hide(&dir.path().join("AppData"));
+        assert_eq!(names(&tree(dir.path())), ["shown", "a.md"]);
+    }
+
+    #[test]
+    fn a_hidden_root_is_still_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "root/a.md");
+        hide(&dir.path().join("root"));
+        assert_eq!(names(&tree(&dir.path().join("root"))), ["a.md"]);
     }
 
     #[test]

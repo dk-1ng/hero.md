@@ -6,16 +6,16 @@
 //!
 //! A watcher is a `notify` watcher plus one thread that debounces: every
 //! relevant event restarts a quiet timer, and the callback runs once, after the
-//! quiet period. The thread blocks on a channel (no polling) and is joined when
-//! the handle is dropped.
+//! quiet period (see `Pace` for the tree's floor and ceiling). The thread
+//! blocks on a channel (no polling) and is joined when the handle is dropped.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -24,12 +24,52 @@ use tauri::{Emitter, Window};
 
 use crate::error::AppError;
 use crate::files::is_markdown;
-use crate::tree::is_ignored_dir;
+use crate::tree::{is_hidden_path, is_ignored_dir};
 
-/// Silence required before a document change is reported.
-const DOC_QUIET: Duration = Duration::from_millis(150);
-/// Silence required before a tree change is reported.
-const TREE_QUIET: Duration = Duration::from_millis(500);
+/// When a watcher reports the events it has seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pace {
+    /// Silence required after the last event.
+    quiet: Duration,
+    /// Shortest time between two reports.
+    min_gap: Duration,
+    /// Longest an event waits for its report, however busy the folder is.
+    max_wait: Option<Duration>,
+}
+
+impl Pace {
+    /// When pending events are reported: once `quiet` has passed since the
+    /// last one, or `max_wait` after the first one if that comes sooner; never
+    /// sooner than `min_gap` after the previous report.
+    fn due(&self, first: Instant, last: Instant, previous: Option<Instant>) -> Instant {
+        let mut due = last + self.quiet;
+        if let Some(max_wait) = self.max_wait {
+            due = due.min(first + max_wait);
+        }
+        if let Some(previous) = previous {
+            due = due.max(previous + self.min_gap);
+        }
+        due
+    }
+}
+
+/// A document is reported once its writes stop, however long they go on, so
+/// the reader never shows a half-written state.
+const DOC_PACE: Pace = Pace {
+    quiet: Duration::from_millis(150),
+    min_gap: Duration::ZERO,
+    max_wait: None,
+};
+
+/// Every tree report makes the window list the folder again, which can mean
+/// reading many thousands of entries. A busy folder is therefore listed at
+/// most every few seconds, and a folder that never goes quiet is still listed
+/// now and then, so that a new file shows up.
+const TREE_PACE: Pace = Pace {
+    quiet: Duration::from_millis(500),
+    min_gap: Duration::from_secs(3),
+    max_wait: Some(Duration::from_secs(10)),
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,7 +133,7 @@ impl Drop for WatchHandle {
 fn start(
     dir: &Path,
     mode: RecursiveMode,
-    quiet: Duration,
+    pace: Pace,
     is_relevant: impl Fn(&notify::Event) -> bool + Send + 'static,
     on_quiet: impl Fn() + Send + 'static,
 ) -> Result<WatchHandle, AppError> {
@@ -127,39 +167,56 @@ fn start(
         let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
     }
 
-    let thread = thread::spawn(move || {
-        // No maximum wait, on purpose: a file rewritten more often than the
-        // quiet period is reported once the writes stop, so the reader never
-        // shows a half-written state.
-        let mut pending = false;
-        loop {
-            let msg = if pending {
-                match rx.recv_timeout(quiet) {
-                    Ok(msg) => msg,
-                    Err(RecvTimeoutError::Timeout) => {
-                        pending = false;
-                        on_quiet();
-                        continue;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
-            } else {
-                match rx.recv() {
-                    Ok(msg) => msg,
-                    Err(_) => break,
-                }
-            };
-            match msg {
-                Msg::Event => pending = true,
-                Msg::Stop => break,
-            }
-        }
-    });
+    let thread = spawn_debouncer(rx, pace, on_quiet);
 
     Ok(WatchHandle {
         watcher: Some(watcher),
         tx,
         thread: Some(thread),
+    })
+}
+
+/// The debouncing thread: collects `Msg::Event`s and runs `on_quiet` when
+/// `pace` says they are due, until `Msg::Stop` or the channel closes.
+fn spawn_debouncer(
+    rx: Receiver<Msg>,
+    pace: Pace,
+    on_quiet: impl Fn() + Send + 'static,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        // First and last event since the previous report, if any is pending.
+        let mut pending: Option<(Instant, Instant)> = None;
+        let mut previous: Option<Instant> = None;
+        loop {
+            let msg = match pending {
+                Some((first, last)) => {
+                    let due = pace.due(first, last, previous);
+                    let now = Instant::now();
+                    if due <= now {
+                        pending = None;
+                        on_quiet();
+                        previous = Some(Instant::now());
+                        continue;
+                    }
+                    match rx.recv_timeout(due - now) {
+                        Ok(msg) => msg,
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+                None => match rx.recv() {
+                    Ok(msg) => msg,
+                    Err(_) => break,
+                },
+            };
+            match msg {
+                Msg::Event => {
+                    let now = Instant::now();
+                    pending = Some(pending.map_or((now, now), |(first, _)| (first, now)));
+                }
+                Msg::Stop => break,
+            }
+        }
     })
 }
 
@@ -216,7 +273,7 @@ pub fn watch_path(
     start(
         &folder,
         RecursiveMode::NonRecursive,
-        DOC_QUIET,
+        DOC_PACE,
         move |event| {
             let touches_document = !matches!(event.kind, EventKind::Access(_))
                 && event.paths.iter().any(|p| is_entry(p, &watched, &name));
@@ -240,34 +297,47 @@ fn affects_tree(root: &Path, event: &notify::Event) -> bool {
     removes_folder(event, root)
         || event.paths.iter().any(|p| match p.strip_prefix(root) {
             // Events from the parent watch about other entries fall outside the root.
-            Ok(relative) => path_affects_tree(p, relative),
+            Ok(relative) => path_affects_tree(root, p, relative),
             Err(_) => false,
         })
 }
 
-/// Mirrors the lister: a path inside an ignored folder never counts, and the
-/// ignored-name rule applies to folders only (`.draft.md` is listed).
+/// Mirrors the lister: a path inside an ignored or hidden folder never
+/// counts, and the ignored-name rule applies to folders only (`.draft.md` is
+/// listed).
 ///
 /// An editor that saves by replacing the file (delete and recreate, or a
 /// temporary file renamed over it) causes one relist per save: the Markdown
 /// name is removed and created again, or a temporary file vanishes and could
 /// have been a folder. That relist is bounded and harmless, so it is accepted.
-fn path_affects_tree(path: &Path, relative: &Path) -> bool {
+fn path_affects_tree(root: &Path, path: &Path, relative: &Path) -> bool {
     let Some(name) = relative.file_name() else {
         return false;
     };
-    let in_ignored_folder = relative.parent().is_some_and(|dir| {
-        dir.components().any(|c| match c {
-            Component::Normal(folder) => folder.to_str().is_some_and(is_ignored_dir),
-            _ => false,
-        })
+    let folders = relative
+        .parent()
+        .map(Path::components)
+        .into_iter()
+        .flatten();
+    let in_ignored_folder = folders.clone().any(|c| match c {
+        Component::Normal(folder) => folder.to_str().is_some_and(is_ignored_dir),
+        _ => false,
     });
     if in_ignored_folder {
         return false;
     }
+    // Checked from the root down: in a busy hidden folder such as `AppData`
+    // the first step already answers.
+    let mut folder = root.to_path_buf();
+    for component in folders {
+        folder.push(component);
+        if is_hidden_path(&folder) {
+            return false;
+        }
+    }
     let ignored_name = name.to_str().is_some_and(is_ignored_dir);
     if path.is_dir() {
-        return !ignored_name;
+        return !ignored_name && !is_hidden_path(path);
     }
     if is_markdown(path) {
         return true;
@@ -286,7 +356,7 @@ pub fn watch_tree_path(
     start(
         root,
         RecursiveMode::Recursive,
-        TREE_QUIET,
+        TREE_PACE,
         move |event| affects_tree(&root_owned, event),
         on_change,
     )
@@ -747,6 +817,93 @@ mod tests {
         );
         fs::write(dir.path().join("real.md"), "x").unwrap();
         expect_exactly_one(&rx);
+    }
+
+    #[test]
+    fn tree_ignores_changes_inside_hidden_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let hidden = dir.path().join("AppData");
+        fs::create_dir_all(hidden.join("Local")).unwrap();
+        crate::tree::tests::hide(&hidden);
+        let (_handle, rx) = tree_watch(dir.path());
+        // What a busy profile does all the time, out of sight.
+        fs::write(hidden.join("Local").join("x.md"), "x").unwrap();
+        fs::create_dir(hidden.join("Local").join("cache")).unwrap();
+        fs::write(hidden.join("Local").join("t.tmp"), "x").unwrap();
+        fs::remove_file(hidden.join("Local").join("t.tmp")).unwrap();
+        fs::remove_dir(hidden.join("Local").join("cache")).unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(1500)).is_err(),
+            "a change inside a hidden folder was reported"
+        );
+        fs::write(dir.path().join("real.md"), "x").unwrap();
+        expect_exactly_one(&rx);
+    }
+
+    /// The pace of a test watcher: short, so that tests stay quick.
+    const TEST_PACE: Pace = Pace {
+        quiet: Duration::from_millis(60),
+        min_gap: Duration::from_millis(250),
+        max_wait: Some(Duration::from_millis(400)),
+    };
+
+    #[test]
+    fn pace_reports_after_the_quiet_period() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        assert_eq!(TEST_PACE.due(at(0), at(10), None), at(70));
+    }
+
+    #[test]
+    fn pace_reports_a_continuous_stream_at_the_ceiling() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // Events never stop for 60 ms: the first one still waits no more than 400 ms.
+        assert_eq!(TEST_PACE.due(at(0), at(390), None), at(400));
+    }
+
+    #[test]
+    fn pace_keeps_a_floor_after_the_previous_report() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // Reported at 100; an event at 110 would be due at 170, but not before 350.
+        assert_eq!(TEST_PACE.due(at(110), at(110), Some(at(100))), at(350));
+        // A report long ago sets no floor.
+        assert_eq!(TEST_PACE.due(at(1000), at(1000), Some(at(0))), at(1060));
+    }
+
+    #[test]
+    fn documents_wait_for_quiet_and_trees_have_a_floor_and_a_ceiling() {
+        assert_eq!(DOC_PACE.max_wait, None);
+        assert_eq!(DOC_PACE.min_gap, Duration::ZERO);
+        assert!(TREE_PACE.min_gap >= Duration::from_secs(2));
+        let ceiling = TREE_PACE.max_wait.expect("a tree has a ceiling");
+        assert!(ceiling > TREE_PACE.min_gap && ceiling <= Duration::from_secs(15));
+    }
+
+    #[test]
+    fn a_continuous_stream_is_reported_now_and_then_with_a_floor_between_reports() {
+        let (tx, rx) = mpsc::channel::<Msg>();
+        let (report_tx, reports) = mpsc::channel::<Instant>();
+        let thread = spawn_debouncer(rx, TEST_PACE, move || {
+            let _ = report_tx.send(Instant::now());
+        });
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(1500) {
+            tx.send(Msg::Event).unwrap();
+            thread::sleep(Duration::from_millis(15));
+        }
+        let during: Vec<Instant> = reports.try_iter().collect();
+        assert!(
+            during.len() >= 2,
+            "a stream without a quiet period was reported {} times",
+            during.len()
+        );
+        for pair in during.windows(2) {
+            assert!(pair[1] - pair[0] >= TEST_PACE.min_gap, "reports too close");
+        }
+        tx.send(Msg::Stop).unwrap();
+        thread.join().unwrap();
     }
 
     #[test]
