@@ -22,6 +22,7 @@ const en = {
     unreadable: 'This file could not be read.',
     tooLarge: 'This file is too large to open. hero.md opens files up to 20 MB.',
     recentGone: 'That file or folder no longer exists. It was removed from the recent list.',
+    linkMissing: 'The linked file could not be found.',
     linkTargetFailed: 'The link could not be opened.',
     editorFailed: 'The file could not be opened in the external editor.',
   },

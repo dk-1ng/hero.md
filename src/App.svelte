@@ -187,8 +187,25 @@
     openRecentItem(item).catch(fail('open a recent item'));
   }
 
+  /** What to say about a linked file that cannot be opened, or null when it can (it is read once to find out). */
+  async function linkFailure(path: string): Promise<string | null> {
+    try {
+      await fs.read(path);
+      return null;
+    } catch (error) {
+      if (isFsError(error) && error.kind === 'notFound') return t.notice.linkMissing;
+      if (isFsError(error) && error.kind === 'tooLarge') return t.notice.tooLarge;
+      return t.notice.linkTargetFailed;
+    }
+  }
+
   async function openMarkdown(path: string, anchor?: string): Promise<void> {
-    if (doc.path?.toLowerCase() !== path.toLowerCase()) await openFile(path);
+    if (doc.path?.toLowerCase() !== path.toLowerCase()) {
+      // A dead link costs a message, not the document being read.
+      const failure = await linkFailure(path);
+      if (failure) return say(failure);
+      await openFile(path);
+    }
     if (anchor && doc.path) anchorRequest = { path: doc.path, id: anchor };
   }
 

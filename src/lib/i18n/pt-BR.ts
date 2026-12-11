@@ -24,6 +24,7 @@ const ptBR: Messages = {
     tooLarge: 'Este arquivo é grande demais para abrir. O hero.md abre arquivos de até 20 MB.',
     recentGone: 'Esse arquivo ou pasta não existe mais. Ele foi removido da lista de recentes.',
     editorFailed: 'Não foi possível abrir o arquivo no editor externo.',
+    linkMissing: 'O arquivo do link não foi encontrado.',
     linkTargetFailed: 'Não foi possível abrir o link.',
   },
   titleBar: {

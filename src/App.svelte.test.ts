@@ -567,3 +567,39 @@ describe('notices', () => {
     expect(noticeText()).toBe(t.notice.tooLarge);
   });
 });
+
+describe('links to other Markdown files', () => {
+  const noticeText = () => document.querySelector('.notice')?.textContent?.trim();
+  const titleText = () => document.querySelector('.title-bar .title')?.textContent;
+  const clickLink = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>('.md-content a')].find((a) => a.textContent === text)!.click();
+
+  test('a link to a file that does not exist keeps the document and says so', async () => {
+    const { t } = await import('./lib/i18n');
+    await openDocument('# A\n\n[gone](missing.md)');
+    clickLink('gone');
+    await until(() => noticeText() !== undefined);
+    expect(noticeText()).toBe(t.notice.linkMissing);
+    expect(titleText()).toBe('a.md');
+    expect(document.querySelector('.reader h1')?.textContent).toContain('A');
+  });
+
+  test('a link to a file that is too large keeps the document and says so', async () => {
+    const { t } = await import('./lib/i18n');
+    world.readErrors.set('C:\\d\\big.md', { kind: 'tooLarge', message: 'too large' });
+    await openDocument('# A\n\n[big](big.md)');
+    clickLink('big');
+    await until(() => noticeText() !== undefined);
+    expect(noticeText()).toBe(t.notice.tooLarge);
+    expect(titleText()).toBe('a.md');
+  });
+
+  test('a link to a file that exists opens it in the window', async () => {
+    world.files.set('C:\\d\\b.md', '# B');
+    await openDocument('# A\n\n[next](b.md)');
+    clickLink('next');
+    await until(() => titleText() === 'b.md');
+    await until(() => (document.querySelector('.reader h1')?.textContent ?? '').includes('B'));
+    expect(noticeText()).toBeUndefined();
+  });
+});
