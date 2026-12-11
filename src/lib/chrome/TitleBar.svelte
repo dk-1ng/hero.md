@@ -21,6 +21,8 @@
 
   let { title, tooltip, sidebarOpen = false, onToggleSidebar, menu }: Props = $props();
 
+  const fail = (what: string) => (error: unknown) => console.error(`hero.md: could not ${what} the window`, error);
+
   let maximized = $state(false);
   let active = $state(typeof document === 'undefined' || document.hasFocus());
 
@@ -61,7 +63,7 @@
   <div class="end">
     {@render menu?.()}
     <div class="controls">
-      <button class="control" type="button" aria-label={t.titleBar.minimize} title={t.titleBar.minimize} onclick={() => appWindow.minimize()}>
+      <button class="control" type="button" aria-label={t.titleBar.minimize} title={t.titleBar.minimize} onclick={() => appWindow.minimize().catch(fail('minimize'))}>
         <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
           <path d="M0 5.5h10" />
         </svg>
@@ -71,7 +73,7 @@
         type="button"
         aria-label={maximized ? t.titleBar.restore : t.titleBar.maximize}
         title={maximized ? t.titleBar.restore : t.titleBar.maximize}
-        onclick={() => appWindow.toggleMaximize()}
+        onclick={() => appWindow.toggleMaximize().catch(fail('maximize'))}
       >
         <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
           {#if maximized}
@@ -82,7 +84,7 @@
           {/if}
         </svg>
       </button>
-      <button class="control close" type="button" aria-label={t.titleBar.close} title={t.titleBar.close} onclick={() => appWindow.close()}>
+      <button class="control close" type="button" aria-label={t.titleBar.close} title={t.titleBar.close} onclick={() => appWindow.close().catch(fail('close'))}>
         <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
           <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" />
         </svg>

@@ -78,12 +78,16 @@
 
   const clampWidth = (px: number) => Math.round(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, px)));
 
+  /** The width on screen: a narrow window holds the sidebar below the stored width, to leave the text room. */
+  const shownWidth = () => root.offsetWidth || sidebar.width;
+
   function startDrag(event: PointerEvent): void {
     if (event.button !== 0) return;
     event.preventDefault();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    dragFrom = { x: event.clientX, width: sidebar.width };
-    dragWidth = sidebar.width;
+    const from = shownWidth();
+    dragFrom = { x: event.clientX, width: from };
+    dragWidth = from;
   }
 
   function drag(event: PointerEvent): void {
@@ -100,9 +104,9 @@
   function onEdgeKeydown(event: KeyboardEvent): void {
     const to =
       event.key === 'ArrowLeft'
-        ? sidebar.width - KEY_STEP
+        ? shownWidth() - KEY_STEP
         : event.key === 'ArrowRight'
-          ? sidebar.width + KEY_STEP
+          ? shownWidth() + KEY_STEP
           : event.key === 'Home'
             ? SIDEBAR_WIDTH.min
             : event.key === 'End'
@@ -118,6 +122,20 @@
     const target = event.target as Element | null;
     // The ☰ button toggles by itself.
     if (root.contains(target) || target?.closest?.('[data-sidebar-toggle]')) return;
+    onDismiss();
+  }
+
+  /**
+   * Over the text, the keyboard leaving the sidebar closes it, as a click
+   * outside does, so the focused element is never hidden under it. Focus that
+   * goes to the ☰ button (which toggles by itself), to another layer over the
+   * text (marked `data-over-text`, as the find bar and this sidebar are) or out
+   * of the window does not.
+   */
+  function onFocusOut(event: FocusEvent): void {
+    if (sidebar.pinned || !sidebar.open) return;
+    const next = event.relatedTarget as Element | null;
+    if (!next || root.contains(next) || next.closest?.('[data-sidebar-toggle], [data-over-text]')) return;
     onDismiss();
   }
 
@@ -139,12 +157,15 @@
 <aside
   class="sidebar"
   class:overlay={!sidebar.pinned}
+  data-over-text={sidebar.pinned ? undefined : ''}
   class:dragging={dragWidth !== null}
   id="sidebar"
   aria-label={t.sidebar.label}
   style:width="{width}px"
+  style:--sidebar-min="{SIDEBAR_WIDTH.min}px"
   bind:this={root}
   transition:reveal|global
+  onfocusout={onFocusOut}
 >
   <div class="head">
     <div class="tabs" role="tablist" aria-label={t.sidebar.tabs}>
@@ -238,6 +259,8 @@
     flex: none;
     flex-direction: column;
     box-sizing: border-box;
+    /* A narrow window keeps room for the text: 20rem of it, down to the sidebar's own minimum. */
+    max-width: max(var(--sidebar-min), calc(100% - 20rem));
     min-height: 0;
     border-right: 1px solid var(--border);
     background: var(--surface);

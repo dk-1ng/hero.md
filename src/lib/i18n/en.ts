@@ -1,6 +1,8 @@
 const en = {
   app: {
     name: 'hero.md',
+    /** The taskbar's name for a window with a document. */
+    windowTitle: '{document} - hero.md',
   },
   reader: {
     copyCode: 'Copy code',

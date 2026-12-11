@@ -311,7 +311,7 @@
 
   // The taskbar shows the document's name too.
   $effect(() => {
-    appWindow.setTitle(doc.path ? `${title} - ${t.app.name}` : t.app.name).catch(fail('name the window'));
+    appWindow.setTitle(doc.path ? t.app.windowTitle.replace('{document}', () => title) : t.app.name).catch(fail('name the window'));
   });
 
   // Where the page has not painted yet (while resizing), the window shows the theme's ground.

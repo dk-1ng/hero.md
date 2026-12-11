@@ -16,6 +16,9 @@ const world = vi.hoisted(() => ({
   prefsGate: Promise.resolve() as Promise<void>,
   initial: null as string | null,
   picked: null as string | null,
+  pickedFolder: null as string | null,
+  /** Every name the window was given, in order. */
+  titles: [] as string[],
   pickedEditor: null as string | null,
   pickerCalls: 0,
   editorCalls: [] as [string, string][],
@@ -29,7 +32,7 @@ vi.mock('./lib/platform/shell', () => ({
   initialDocument: async () => world.initial,
   setWindowDocument: async () => {},
   pickFile: async () => world.picked,
-  pickFolder: async () => null,
+  pickFolder: async () => world.pickedFolder,
   pickEditor: async () => {
     world.pickerCalls++;
     return world.pickedEditor;
@@ -50,7 +53,7 @@ vi.mock('./lib/platform/shell', () => ({
     close: async () => {},
     isMaximized: async () => false,
     onResized: async () => () => {},
-    setTitle: async () => {},
+    setTitle: async (title: string) => void world.titles.push(title),
     setBackground: async () => {},
   },
 }));
@@ -64,7 +67,16 @@ vi.mock('./lib/platform/fs', async (importOriginal) => {
       if (text === undefined) throw { kind: 'notFound', message: path };
       return { path, text, modifiedMs: 1, size: text.length };
     },
-    listTree: async (root) => ({ name: 'd', path: root, kind: 'dir', children: [], truncated: false }),
+    // The files directly in the folder.
+    listTree: async (root) => ({
+      name: 'd',
+      path: root,
+      kind: 'dir',
+      children: [...world.files.keys()]
+        .filter((path) => path.slice(0, path.lastIndexOf('\\')) === root)
+        .map((path) => ({ name: path.slice(path.lastIndexOf('\\') + 1), path, kind: 'file' as const, children: [], truncated: false })),
+      truncated: false,
+    }),
     watchDocument: async () => () => {},
     watchTree: async () => () => {},
     toAssetUrl: (path) => path,
@@ -115,6 +127,8 @@ beforeEach(async () => {
   world.prefsGate = Promise.resolve();
   world.initial = null;
   world.picked = null;
+  world.pickedFolder = null;
+  world.titles = [];
   world.pickedEditor = null;
   world.pickerCalls = 0;
   world.editorCalls = [];
@@ -222,6 +236,37 @@ describe('the sidebar in the window', () => {
     await until(() => document.activeElement === reader());
   });
 
+  test('the keyboard leaving the sidebar over the text for a link in it closes the sidebar and stays on the link', async () => {
+    world.files.set('C:\\d\\a.md', '# A\n\n[a link](https://example.com)');
+    world.initial = 'C:\\d\\a.md';
+    const app = await start();
+    await until(() => document.querySelector('.md-content a') !== null);
+    app.toggle();
+    await until(() => sidebar()?.contains(document.activeElement) ?? false);
+    const link = document.querySelector<HTMLElement>('.md-content a')!;
+    link.focus();
+    await until(() => sidebar() === null);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(document.activeElement).toBe(link);
+  });
+
+  test('the first document opened from the tree over the empty window leaves the sidebar open', async () => {
+    world.files.set('C:\\d\\a.md', '# A');
+    world.pickedFolder = 'C:\\d';
+    await start();
+    const openFolder = await (async () => {
+      await until(() => document.querySelectorAll('.empty .row').length > 0);
+      return [...document.querySelectorAll<HTMLElement>('.empty .row')][1];
+    })();
+    openFolder.click();
+    const row = () => document.querySelector<HTMLElement>('#sidebar [role=treeitem]');
+    await until(() => row() !== null && (sidebar()?.contains(document.activeElement) ?? false));
+    row()!.click();
+    await until(() => reader() !== null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sidebar()).not.toBeNull();
+  });
+
   test('the outline empties while another document loads', async () => {
     world.files.set('C:\\d\\a.md', '# First\n\n## Second');
     world.files.set('C:\\d\\b.md', '# Other');
@@ -257,6 +302,19 @@ async function openDocument(source = '# A\n\nOlá mundo, olá!') {
 }
 
 const ctrl = (key: string, code = `Key${key.toUpperCase()}`) => ({ key, code, ctrlKey: true });
+
+describe('the window title', () => {
+  test('is the document name, kept as written even with dollar signs in it', async () => {
+    world.files.set('C:\\d\\cost$$.md', '# A');
+    world.files.set('C:\\d\\a$&b.md', '# B');
+    world.initial = 'C:\\d\\cost$$.md';
+    world.picked = 'C:\\d\\a$&b.md';
+    const app = await start();
+    await until(() => world.titles.at(-1) === 'cost$$.md - hero.md');
+    app.key({ key: 'o', code: 'KeyO', ctrlKey: true }, document.body);
+    await until(() => world.titles.at(-1) === 'a$&b.md - hero.md');
+  });
+});
 
 describe('find in the window', () => {
   // jsdom has no layout: a match has no box, so it is scrolled to through its element.

@@ -400,8 +400,9 @@
   });
 
   onMount(() => {
-    // Keys that scroll (arrows, Page Down, Space) work from the start.
-    scroller.focus({ preventScroll: true });
+    // Keys that scroll (arrows, Page Down, Space) work from the start, unless the
+    // keyboard is in a layer over the text (a sidebar the document was picked from).
+    if (!document.activeElement?.closest('[data-over-text]')) scroller.focus({ preventScroll: true });
     content.addEventListener('click', onClick);
     content.addEventListener('auxclick', stopMiddle);
     content.addEventListener('mousedown', stopMiddle);

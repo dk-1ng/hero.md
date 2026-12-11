@@ -404,14 +404,15 @@
     outline: none;
   }
 
-  /* The keyboard's place stays visible even when the pointer rests elsewhere. */
+  /* The keyboard's place stays visible even when the pointer rests elsewhere, in the focus ring's own color. */
   .item:focus-visible {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
 
+  /* Every label starts on one line: past the check mark's place (1.375rem) and the gap after it. */
   .label {
     flex: 1;
-    padding-inline-start: 1.375rem;
+    padding-inline-start: calc(1.375rem + var(--space-2));
   }
 
   .check + .label {

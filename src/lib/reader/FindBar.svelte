@@ -43,7 +43,8 @@
   }
 </script>
 
-<div class="find" role="search" aria-label={t.find.label}>
+<!-- Over the text like an unpinned sidebar, which stays open while the keyboard is here. -->
+<div class="find" role="search" aria-label={t.find.label} data-over-text>
   <input
     bind:this={input}
     type="text"
@@ -75,6 +76,9 @@
     right: var(--space-5);
     z-index: 2;
     display: flex;
+    box-sizing: border-box;
+    /* A narrow reading area (a small window, a pinned sidebar) narrows the field, never pushes the bar out of it. */
+    max-width: calc(100% - var(--space-5) - var(--space-3));
     align-items: center;
     gap: var(--space-1);
     padding: var(--space-1) var(--space-2);
@@ -88,10 +92,10 @@
   }
 
   input {
-    width: 13rem;
-    min-width: 0;
+    flex: 0 1 13rem;
+    min-width: 4rem;
     padding: var(--space-1) var(--space-2);
-    border: 1px solid transparent;
+    border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--bg);
     color: var(--fg);
@@ -109,6 +113,7 @@
   }
 
   .count {
+    flex: none;
     min-width: 5.5em;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
@@ -118,6 +123,7 @@
 
   button {
     display: grid;
+    flex: none;
     place-items: center;
     width: 1.625rem;
     height: 1.625rem;
@@ -126,17 +132,21 @@
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--fg);
-    cursor: pointer;
+    transition: background-color var(--duration) linear;
   }
 
+  /* The same hover as the other buttons around the text. */
   button:hover:not(:disabled) {
-    background: var(--border);
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+
+  button:focus-visible {
+    outline-offset: -2px;
   }
 
   button:disabled {
     color: var(--muted);
     opacity: 0.55;
-    cursor: default;
   }
 
   svg {

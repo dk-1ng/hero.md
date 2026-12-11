@@ -19,6 +19,8 @@
   font-size: var(--text-size);
   line-height: var(--text-leading);
   overflow-wrap: break-word;
+  /* No lone word on the last line of a paragraph. */
+  text-wrap-style: pretty;
   /* Set by the reading view from the zoom preference; the interface around the text is not scaled. */
   zoom: var(--zoom, 1);
   font-kerning: normal;

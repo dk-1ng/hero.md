@@ -3,6 +3,7 @@ import type { Messages } from './en';
 const ptBR: Messages = {
   app: {
     name: 'hero.md',
+    windowTitle: '{document} - hero.md',
   },
   reader: {
     copyCode: 'Copiar código',
