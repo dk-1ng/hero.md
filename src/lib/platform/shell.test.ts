@@ -16,6 +16,7 @@ import {
   reportFirstContent,
   revealInFolder,
   setWindowDocument,
+  showCopyMenu,
 } from './shell';
 
 afterEach(() => clearMocks());
@@ -199,4 +200,22 @@ test('reportFirstContent makes no call to the shell when timing is off', async (
   const calls = record();
   await reportFirstContent();
   expect(calls).toEqual([]);
+});
+
+test('showCopyMenu pops up one native Copy item with the given label, made once', async () => {
+  mockWindows('doc-1');
+  const calls: { cmd: string; args: unknown }[] = [];
+  mockIPC((cmd, args) => {
+    calls.push({ cmd, args });
+    return cmd === 'plugin:menu|new' ? [7, 'copy-menu'] : null;
+  });
+  await showCopyMenu('Copiar');
+  await showCopyMenu('Copiar');
+  const created = calls.filter((c) => c.cmd === 'plugin:menu|new');
+  expect(created).toHaveLength(1);
+  const options = (created[0].args as { options: { items: unknown[] } }).options;
+  expect(options.items).toEqual([{ item: 'Copy', text: 'Copiar' }]);
+  const popups = calls.filter((c) => c.cmd === 'plugin:menu|popup');
+  expect(popups).toHaveLength(2);
+  expect(popups[0].args).toMatchObject({ rid: 7, kind: 'Menu' });
 });

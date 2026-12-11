@@ -1,6 +1,7 @@
 /** The window's conversation with the shell, apart from files (see fs.ts) and preferences (prefs.ts). */
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
+import { Menu } from '@tauri-apps/api/menu';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -89,6 +90,23 @@ export async function openInEditor(editorPath: string, filePath: string): Promis
 export async function reportFirstContent(): Promise<void> {
   if ((globalThis as { __HEROMD_TIMING__?: boolean }).__HEROMD_TIMING__ !== true) return;
   await invoke('report_first_content');
+}
+
+let copyMenu: Promise<Menu> | null = null;
+
+/**
+ * Shows, at the pointer, the only context menu the window has: one native
+ * Copy item, which copies the selection. The menu is made once and kept, since
+ * its item is handled after the popup call returns.
+ */
+export async function showCopyMenu(label: string): Promise<void> {
+  copyMenu ??= Menu.new({ items: [{ item: 'Copy', text: label }] });
+  try {
+    await (await copyMenu).popup();
+  } catch (error) {
+    copyMenu = null;
+    throw error;
+  }
 }
 
 /** The app's version, as the shell was built with it. */

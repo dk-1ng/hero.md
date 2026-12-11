@@ -26,6 +26,9 @@ const en = {
     linkTargetFailed: 'The link could not be opened.',
     editorFailed: 'The file could not be opened in the external editor.',
   },
+  contextMenu: {
+    copy: 'Copy',
+  },
   titleBar: {
     sidebar: 'Sidebar',
     sidebarWithKey: 'Sidebar (Ctrl+Shift+L)',

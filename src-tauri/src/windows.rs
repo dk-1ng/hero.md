@@ -311,6 +311,9 @@ fn create(app: &AppHandle, label: &str) -> Result<(), AppError> {
         .inner_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .initialization_script(startup_script(choice))
+        // No browser shortcuts (F5, Ctrl+R, Ctrl+P, F3, …): a reload would bring
+        // back the window's first document. Clipboard and caret keys still work.
+        .browser_accelerator_keys(false)
         .on_navigation(|url| is_app_url(url, cfg!(debug_assertions)))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()

@@ -32,6 +32,8 @@ const world = vi.hoisted(() => ({
   editorCalls: [] as [string, string][],
   /** What opening in the editor fails with, once per entry. */
   editorErrors: [] as unknown[],
+  /** The labels of every Copy menu shown. */
+  copyMenus: [] as string[],
   /** A new store for every test: mocked modules outlive `vi.resetModules`. */
   prefs: null as PrefsStore | null,
 }));
@@ -55,6 +57,7 @@ vi.mock('./lib/platform/shell', () => ({
     if (world.editorErrors.length > 0) throw world.editorErrors.shift();
   },
   onFileDrop: async () => () => {},
+  showCopyMenu: async (label: string) => void world.copyMenus.push(label),
   appVersion: async () => '0.0.0',
   appWindow: {
     minimize: async () => {},
@@ -137,6 +140,7 @@ beforeEach(async () => {
   world.readErrors.clear();
   world.listed = [];
   world.reads = [];
+  world.copyMenus = [];
   world.stored = {};
   world.prefsGate = Promise.resolve();
   world.initial = null;
@@ -621,5 +625,38 @@ describe('links to other Markdown files', () => {
     await until(() => titleText() === 'b.md');
     await until(() => (document.querySelector('.reader h1')?.textContent ?? '').includes('B'));
     expect(noticeText()).toBeUndefined();
+  });
+});
+
+describe('the context menu', () => {
+  const rightClick = (on: Element) => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    on.dispatchEvent(event);
+    return event;
+  };
+
+  test('the browser menu never shows, and nothing replaces it without a selection', async () => {
+    await openDocument('# A\n\nSome text.');
+    window.getSelection()?.removeAllRanges();
+    const event = rightClick(document.querySelector('.md-content p')!);
+    expect(event.defaultPrevented).toBe(true);
+    await tick();
+    expect(world.copyMenus).toEqual([]);
+    expect(rightClick(document.querySelector('.title-bar')!).defaultPrevented).toBe(true);
+  });
+
+  test('selected text gets a menu with only Copy', async () => {
+    const { t } = await import('./lib/i18n');
+    await openDocument('# A\n\nSome text.');
+    const paragraph = document.querySelector('.md-content p')!;
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    const event = rightClick(paragraph);
+    expect(event.defaultPrevented).toBe(true);
+    await until(() => world.copyMenus.length === 1);
+    expect(world.copyMenus).toEqual([t.contextMenu.copy]);
+    window.getSelection()!.removeAllRanges();
   });
 });

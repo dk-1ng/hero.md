@@ -25,6 +25,7 @@
     reportFirstContent,
     revealInFolder,
     setWindowDocument,
+    showCopyMenu,
   } from './lib/platform/shell';
   import { nextZoom } from './lib/reader/zoom';
   import ReaderView from './lib/reader/ReaderView.svelte';
@@ -290,6 +291,19 @@
     for (let i = 0; i < Math.abs(notches); i++) setZoom(notches < 0 ? 1 : -1);
   }
 
+  /** Text selected in the page or in a text field, if any. */
+  function hasSelection(): boolean {
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement && field.selectionStart !== field.selectionEnd) return true;
+    return (window.getSelection()?.toString() ?? '').trim() !== '';
+  }
+
+  /** The browser's own menu never shows; selected text gets a menu with only Copy. */
+  function onContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+    if (hasSelection()) showCopyMenu(t.contextMenu.copy).catch(fail('show the context menu'));
+  }
+
   function setTheme(choice: ThemeChoice): void {
     theme.set(choice);
   }
@@ -382,7 +396,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} oncontextmenu={onContextMenu} />
 
 <div class="window">
   <TitleBar

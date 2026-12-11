@@ -27,6 +27,9 @@ const ptBR: Messages = {
     linkMissing: 'O arquivo do link não foi encontrado.',
     linkTargetFailed: 'Não foi possível abrir o link.',
   },
+  contextMenu: {
+    copy: 'Copiar',
+  },
   titleBar: {
     sidebar: 'Barra lateral',
     sidebarWithKey: 'Barra lateral (Ctrl+Shift+L)',
