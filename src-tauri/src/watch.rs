@@ -9,11 +9,11 @@
 //! quiet period (see `Pace` for the tree's floor and ceiling). The thread
 //! blocks on a channel (no polling) and is joined when the handle is dropped.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -283,68 +283,125 @@ pub fn watch_path(
     )
 }
 
-/// `true` when the event can change the tree: a creation, removal or rename of
-/// a Markdown file or of a folder the lister shows, or the root itself being
-/// deleted or moved away. Content modifications never count.
-fn affects_tree(root: &Path, event: &notify::Event) -> bool {
-    let counts = matches!(
-        event.kind,
-        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-    );
-    if !counts {
-        return false;
-    }
-    removes_folder(event, root)
-        || event.paths.iter().any(|p| match p.strip_prefix(root) {
-            // Events from the parent watch about other entries fall outside the root.
-            Ok(relative) => path_affects_tree(root, p, relative),
-            Err(_) => false,
-        })
+/// Past this many, the files seen to appear are forgotten: their removal then
+/// counts again, which costs a relist and nothing else.
+const MAX_PASSING_FILES: usize = 10_000;
+
+/// Decides which events of a tree watcher can change the tree.
+///
+/// A removed path no longer says whether it was a file or a folder, and a
+/// folder the lister shows must not linger in the tree. So the filter keeps the
+/// paths of other files (not Markdown, not folders) it saw appear: temporary
+/// files, downloads and logs then come and go without a relist.
+struct TreeFilter {
+    root: PathBuf,
+    passing: Mutex<HashSet<PathBuf>>,
 }
 
-/// Mirrors the lister: a path inside an ignored or hidden folder never
-/// counts, and the ignored-name rule applies to folders only (`.draft.md` is
-/// listed).
-///
-/// An editor that saves by replacing the file (delete and recreate, or a
-/// temporary file renamed over it) causes one relist per save: the Markdown
-/// name is removed and created again, or a temporary file vanishes and could
-/// have been a folder. That relist is bounded and harmless, so it is accepted.
-fn path_affects_tree(root: &Path, path: &Path, relative: &Path) -> bool {
-    let Some(name) = relative.file_name() else {
-        return false;
-    };
-    let folders = relative
-        .parent()
-        .map(Path::components)
-        .into_iter()
-        .flatten();
-    let in_ignored_folder = folders.clone().any(|c| match c {
-        Component::Normal(folder) => folder.to_str().is_some_and(is_ignored_dir),
-        _ => false,
-    });
-    if in_ignored_folder {
-        return false;
-    }
-    // Checked from the root down: in a busy hidden folder such as `AppData`
-    // the first step already answers.
-    let mut folder = root.to_path_buf();
-    for component in folders {
-        folder.push(component);
-        if is_hidden_path(&folder) {
-            return false;
+impl TreeFilter {
+    fn new(root: &Path) -> Self {
+        TreeFilter {
+            root: root.to_path_buf(),
+            passing: Mutex::new(HashSet::new()),
         }
     }
-    let ignored_name = name.to_str().is_some_and(is_ignored_dir);
-    if path.is_dir() {
-        return !ignored_name && !is_hidden_path(path);
+
+    /// `true` when the event can change the tree: a creation, removal or rename
+    /// of a Markdown file or of a folder the lister shows, or the root itself
+    /// being deleted or moved away. Content modifications never count.
+    fn affects(&self, event: &notify::Event) -> bool {
+        let counts = matches!(
+            event.kind,
+            EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+        );
+        if !counts {
+            return false;
+        }
+        let created = matches!(event.kind, EventKind::Create(_));
+        // Every path is looked at, so that each one is remembered or forgotten.
+        let mut affects = removes_folder(event, &self.root);
+        for path in &event.paths {
+            // Events from the parent watch about other entries fall outside the root.
+            if let Ok(relative) = path.strip_prefix(&self.root) {
+                affects |= self.path_affects(path, relative, created);
+            }
+        }
+        affects
     }
-    if is_markdown(path) {
-        return true;
+
+    /// Mirrors the lister: a path inside an ignored or hidden folder never
+    /// counts, and the ignored-name rule applies to folders only (`.draft.md` is
+    /// listed).
+    ///
+    /// An editor that saves by replacing the file (delete and recreate, or a
+    /// temporary file renamed over it) causes at most one relist per save: the
+    /// Markdown name is removed and created again. That relist is bounded and
+    /// harmless, so it is accepted.
+    fn path_affects(&self, path: &Path, relative: &Path, created: bool) -> bool {
+        let Some(name) = relative.file_name() else {
+            return false;
+        };
+        let folders = relative
+            .parent()
+            .map(Path::components)
+            .into_iter()
+            .flatten();
+        let in_ignored_folder = folders.clone().any(|c| match c {
+            Component::Normal(folder) => folder.to_str().is_some_and(is_ignored_dir),
+            _ => false,
+        });
+        if in_ignored_folder {
+            return false;
+        }
+        // Checked from the root down: in a busy hidden folder such as `AppData`
+        // the first step already answers.
+        let mut folder = self.root.clone();
+        for component in folders {
+            folder.push(component);
+            if is_hidden_path(&folder) {
+                return false;
+            }
+        }
+        let ignored_name = name.to_str().is_some_and(is_ignored_dir);
+        if path.is_dir() {
+            self.passing().remove(path);
+            return !ignored_name && !is_hidden_path(path);
+        }
+        if is_markdown(path) {
+            return true;
+        }
+        if path.exists() {
+            // Another kind of file: never in the tree.
+            self.remember(path);
+            return false;
+        }
+        // Gone. A file seen to appear, or one created and gone before its
+        // creation was looked at, was never in the tree. Anything else could
+        // have been a listed folder, so it counts.
+        if self.passing().remove(path) {
+            return false;
+        }
+        if created {
+            self.remember(path);
+            return false;
+        }
+        !ignored_name
     }
-    // Not Markdown and not a folder now. A path that no longer exists (removed
-    // or renamed away) could have been a listed folder, so it counts.
-    !ignored_name && !path.exists()
+
+    fn passing(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
+        // Plain data: a panic elsewhere must not lock it forever.
+        self.passing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn remember(&self, path: &Path) {
+        let mut passing = self.passing();
+        if passing.len() >= MAX_PASSING_FILES {
+            passing.clear();
+        }
+        passing.insert(path.to_path_buf());
+    }
 }
 
 /// Watches `root` recursively and reports once after the quiet period.
@@ -352,12 +409,12 @@ pub fn watch_tree_path(
     root: &Path,
     on_change: impl Fn() + Send + 'static,
 ) -> Result<WatchHandle, AppError> {
-    let root_owned = root.to_path_buf();
+    let filter = TreeFilter::new(root);
     start(
         root,
         RecursiveMode::Recursive,
         TREE_PACE,
-        move |event| affects_tree(&root_owned, event),
+        move |event| filter.affects(event),
         on_change,
     )
 }
@@ -792,6 +849,37 @@ mod tests {
             "an ignored change was reported"
         );
         // The watcher is alive: a real change still arrives.
+        fs::write(dir.path().join("real.md"), "x").unwrap();
+        expect_exactly_one(&rx);
+    }
+
+    #[test]
+    fn tree_ignores_other_files_that_come_and_go() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        let (_handle, rx) = tree_watch(dir.path());
+        // What downloads, logs and editors do all the time beside the documents.
+        for (i, folder) in [dir.path().to_path_buf(), dir.path().join("sub")]
+            .iter()
+            .enumerate()
+        {
+            let temp = folder.join(format!("t{i}.tmp"));
+            fs::write(&temp, "x").unwrap();
+            thread::sleep(Duration::from_millis(100));
+            fs::remove_file(&temp).unwrap();
+            // Gone before its creation is looked at.
+            let quick = folder.join(format!("q{i}.log"));
+            fs::write(&quick, "x").unwrap();
+            fs::remove_file(&quick).unwrap();
+        }
+        let partial = dir.path().join("report.pdf.part");
+        fs::write(&partial, "x").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        fs::rename(&partial, dir.path().join("report.pdf")).unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(1500)).is_err(),
+            "a file the tree never shows was reported"
+        );
         fs::write(dir.path().join("real.md"), "x").unwrap();
         expect_exactly_one(&rx);
     }
