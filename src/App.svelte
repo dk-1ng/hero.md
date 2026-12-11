@@ -145,6 +145,9 @@
   }
 
   function openFromTree(path: string): void {
+    // The document on screen stays as it is, scroll position included; one that failed is read again.
+    const shown = doc.path?.toLowerCase() === path.toLowerCase() && (doc.status === 'ready' || doc.status === 'loading');
+    if (shown) return;
     openFile(path, 'tree').catch(fail('open a file from the tree'));
   }
 

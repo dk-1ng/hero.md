@@ -15,6 +15,8 @@ const world = vi.hoisted(() => ({
   readErrors: new Map<string, unknown>(),
   /** Every folder the tree listed, in order. */
   listed: [] as string[],
+  /** Every file read, in order. */
+  reads: [] as string[],
   stored: {} as Record<string, unknown>,
   /** Reading the preference store waits for this. */
   prefsGate: Promise.resolve() as Promise<void>,
@@ -69,6 +71,7 @@ vi.mock('./lib/platform/fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./lib/platform/fs')>();
   const fs: FileSystem = {
     async read(path) {
+      world.reads.push(path);
       await world.gates.get(path);
       if (world.readErrors.has(path)) throw world.readErrors.get(path);
       const text = world.files.get(path);
@@ -133,6 +136,7 @@ beforeEach(async () => {
   world.gates.clear();
   world.readErrors.clear();
   world.listed = [];
+  world.reads = [];
   world.stored = {};
   world.prefsGate = Promise.resolve();
   world.initial = null;
@@ -288,6 +292,22 @@ describe('the sidebar in the window', () => {
     app.toggle();
     await until(() => document.querySelector('#sidebar [role=treeitem]') !== null);
     expect(world.listed).toEqual(['C:\\d']);
+  });
+
+  test('clicking the open document in the tree leaves it as it is', async () => {
+    world.files.set('C:\\d\\a.md', '# A');
+    world.initial = 'C:\\d\\a.md';
+    world.stored = { sidebar: { pinned: true, width: 260, tab: 'files' } };
+    await start();
+    await until(() => (content()?.childElementCount ?? 0) > 0);
+    const row = () => document.querySelector<HTMLElement>('#sidebar [role=treeitem]');
+    await until(() => row() !== null);
+    const shown = content()!.firstElementChild;
+    const reads = world.reads.length;
+    row()!.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(world.reads.length).toBe(reads);
+    expect(content()!.firstElementChild).toBe(shown);
   });
 
   test('the outline empties while another document loads', async () => {
