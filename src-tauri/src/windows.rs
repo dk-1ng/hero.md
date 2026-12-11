@@ -10,7 +10,10 @@ use std::sync::{Mutex, MutexGuard};
 
 use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, Theme, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window,
+};
 use tauri_plugin_store::StoreExt;
 
 use crate::error::AppError;
@@ -18,6 +21,46 @@ use crate::timing;
 
 const DEFAULT_SIZE: (f64, f64) = (960.0, 720.0);
 const MIN_SIZE: (f64, f64) = (480.0, 360.0);
+/// How far a new window moves off one that already sits at its place, in
+/// logical pixels: the height of the title bar (`--title-bar-height`).
+const CASCADE_STEP: f64 = 32.0;
+
+/// Where a new window goes: the restored place, or one step down and to the
+/// right for each window that already sits exactly there, so that it never
+/// covers another pixel for pixel.
+fn cascade(restored: (i32, i32), taken: &[(i32, i32)], step: i32) -> (i32, i32) {
+    let mut at = restored;
+    for _ in 0..taken.len() {
+        if !taken.contains(&at) {
+            break;
+        }
+        at = (at.0 + step, at.1 + step);
+    }
+    at
+}
+
+/// Every window restores one shared place; a window opened while another
+/// still sits there is moved off it.
+fn move_off_other_windows(app: &AppHandle, window: &WebviewWindow) {
+    if window.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let Ok(at) = window.outer_position() else {
+        return;
+    };
+    let taken: Vec<(i32, i32)> = app
+        .webview_windows()
+        .iter()
+        .filter(|(label, _)| label.as_str() != window.label() && label.starts_with("doc-"))
+        .filter_map(|(_, other)| other.outer_position().ok())
+        .map(|p| (p.x, p.y))
+        .collect();
+    let step = (CASCADE_STEP * window.scale_factor().unwrap_or(1.0)).round() as i32;
+    let to = cascade((at.x, at.y), &taken, step);
+    if to != (at.x, at.y) {
+        let _ = window.set_position(PhysicalPosition::new(to.0, to.1));
+    }
+}
 
 /// True when both paths name the same file: canonical paths compared without
 /// regard to case. When either path cannot be canonicalized (the file does not
@@ -282,6 +325,7 @@ fn create(app: &AppHandle, label: &str) -> Result<(), AppError> {
             }
         }
     }
+    move_off_other_windows(app, &window);
     // A window left hidden could never be closed and would keep the process alive.
     window.show().map_err(fail)
 }
@@ -370,6 +414,25 @@ mod tests {
         assert!(is_app_url(&url("http://localhost:1420/index.html"), true));
         assert!(!is_app_url(&url("http://127.0.0.1:1420/"), false));
         assert!(!is_app_url(&url("http://127.0.0.1:8080/"), true));
+    }
+
+    #[test]
+    fn a_new_window_keeps_the_restored_place_when_it_is_free() {
+        assert_eq!(cascade((100, 80), &[(300, 300)], 32), (100, 80));
+        assert_eq!(cascade((100, 80), &[], 32), (100, 80));
+    }
+
+    #[test]
+    fn a_new_window_moves_off_windows_that_sit_exactly_there() {
+        assert_eq!(cascade((100, 80), &[(100, 80)], 32), (132, 112));
+        // Already one step down too: one more.
+        assert_eq!(cascade((100, 80), &[(132, 112), (100, 80)], 32), (164, 144));
+    }
+
+    #[test]
+    fn the_step_is_the_title_bar_height() {
+        let tokens = include_str!("../../src/lib/theme/tokens.css");
+        assert!(tokens.contains(&format!("--title-bar-height: {}px;", CASCADE_STEP)));
     }
 
     #[test]
