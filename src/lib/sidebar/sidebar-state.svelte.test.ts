@@ -246,6 +246,7 @@ describe('sidebar', () => {
     const files = fakeFs();
     const sidebar = createSidebar(fakePrefs(), files.fs);
     files.setListing((root) => dir(root, [{ name: 'a.md', path: `${root}\\a.md`, kind: 'file', children: [], truncated: false }]));
+    sidebar.setFilesShown(true);
     sidebar.documentOpened('C:\\d\\a.md', 'external');
     await settle();
     expect(files.listed).toEqual(['C:\\d']);
@@ -264,11 +265,68 @@ describe('sidebar', () => {
   test('a new root stops watching the old one', async () => {
     const files = fakeFs();
     const sidebar = createSidebar(fakePrefs(), files.fs);
+    sidebar.setFilesShown(true);
     sidebar.documentOpened('C:\\d\\a.md', 'external');
     await settle();
     sidebar.openFolder('C:\\x');
     await settle();
     expect(files.stopped).toEqual(['C:\\d']);
+    expect(files.watched).toEqual(['C:\\d', 'C:\\x']);
+    expect(sidebar.tree?.path).toBe('C:\\x');
+  });
+
+  test('the root is neither listed nor watched until the files are shown', async () => {
+    const files = fakeFs();
+    const sidebar = createSidebar(fakePrefs(), files.fs);
+    sidebar.documentOpened('C:\\d\\a.md', 'external');
+    await settle();
+    expect(sidebar.root).toBe('C:\\d');
+    expect(files.listed).toEqual([]);
+    expect(files.watched).toEqual([]);
+    sidebar.setFilesShown(true);
+    await settle();
+    expect(files.listed).toEqual(['C:\\d']);
+    expect(files.watched).toEqual(['C:\\d']);
+    expect(sidebar.tree?.path).toBe('C:\\d');
+  });
+
+  test('changes while the files are hidden are listed once, when they show again', async () => {
+    const files = fakeFs();
+    const sidebar = createSidebar(fakePrefs(), files.fs);
+    sidebar.setFilesShown(true);
+    sidebar.documentOpened('C:\\d\\a.md', 'external');
+    await settle();
+    sidebar.setFilesShown(false);
+    files.change();
+    files.change();
+    files.change();
+    await settle();
+    expect(files.listed).toEqual(['C:\\d']);
+    sidebar.setFilesShown(true);
+    await settle();
+    expect(files.listed).toEqual(['C:\\d', 'C:\\d']);
+    // Shown again with nothing changed: no listing.
+    sidebar.setFilesShown(false);
+    sidebar.setFilesShown(true);
+    await settle();
+    expect(files.listed).toEqual(['C:\\d', 'C:\\d']);
+  });
+
+  test('a new root while the files are hidden waits for them to show', async () => {
+    const files = fakeFs();
+    const sidebar = createSidebar(fakePrefs(), files.fs);
+    sidebar.setFilesShown(true);
+    sidebar.documentOpened('C:\\d\\a.md', 'external');
+    await settle();
+    sidebar.setFilesShown(false);
+    sidebar.documentOpened('C:\\x\\b.md', 'external');
+    await settle();
+    expect(files.stopped).toEqual(['C:\\d']);
+    expect(files.watched).toEqual(['C:\\d']);
+    expect(files.listed).toEqual(['C:\\d']);
+    expect(sidebar.tree).toBeNull();
+    sidebar.setFilesShown(true);
+    await settle();
     expect(files.watched).toEqual(['C:\\d', 'C:\\x']);
     expect(sidebar.tree?.path).toBe('C:\\x');
   });
@@ -279,6 +337,7 @@ describe('sidebar', () => {
       throw { kind: 'notFound', message: 'gone' };
     });
     const sidebar = createSidebar(fakePrefs(), files.fs);
+    sidebar.setFilesShown(true);
     sidebar.openFolder('C:\\gone');
     await settle();
     expect(sidebar.tree).toBeNull();

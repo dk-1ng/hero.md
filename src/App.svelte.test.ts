@@ -13,6 +13,8 @@ const world = vi.hoisted(() => ({
   gates: new Map<string, Promise<void>>(),
   /** Reads of these paths fail with the error. */
   readErrors: new Map<string, unknown>(),
+  /** Every folder the tree listed, in order. */
+  listed: [] as string[],
   stored: {} as Record<string, unknown>,
   /** Reading the preference store waits for this. */
   prefsGate: Promise.resolve() as Promise<void>,
@@ -74,7 +76,7 @@ vi.mock('./lib/platform/fs', async (importOriginal) => {
       return { path, text, modifiedMs: 1, size: text.length };
     },
     // The files directly in the folder.
-    listTree: async (root) => ({
+    listTree: async (root) => (world.listed.push(root), {
       name: 'd',
       path: root,
       kind: 'dir',
@@ -130,6 +132,7 @@ beforeEach(async () => {
   world.files.clear();
   world.gates.clear();
   world.readErrors.clear();
+  world.listed = [];
   world.stored = {};
   world.prefsGate = Promise.resolve();
   world.initial = null;
@@ -273,6 +276,18 @@ describe('the sidebar in the window', () => {
     await until(() => reader() !== null);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(sidebar()).not.toBeNull();
+  });
+
+  test('the tree of a document is listed only once the sidebar shows its files', async () => {
+    world.files.set('C:\\d\\a.md', '# A');
+    world.initial = 'C:\\d\\a.md';
+    const app = await start();
+    await until(() => reader() !== null);
+    await tick();
+    expect(world.listed).toEqual([]);
+    app.toggle();
+    await until(() => document.querySelector('#sidebar [role=treeitem]') !== null);
+    expect(world.listed).toEqual(['C:\\d']);
   });
 
   test('the outline empties while another document loads', async () => {

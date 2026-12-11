@@ -15,12 +15,12 @@ afterEach(() => {
 });
 
 /** A sidebar state with no folder, enough for the panel to show its "Open folder" button. */
-function state(pinned: boolean, width = 260): SidebarState {
+function state(pinned: boolean, width = 260, tab: SidebarState['tab'] = 'files'): SidebarState {
   return {
     pinned,
     open: !pinned,
     visible: true,
-    tab: 'files',
+    tab,
     width,
     root: null,
     tree: null,
@@ -30,14 +30,15 @@ function state(pinned: boolean, width = 260): SidebarState {
     dismiss: vi.fn(),
     setTab: vi.fn(),
     setWidth: vi.fn(),
+    setFilesShown: vi.fn(),
     documentOpened: vi.fn(),
     openFolder: vi.fn(),
     dispose: vi.fn(),
   };
 }
 
-function setup(pinned: boolean, width?: number) {
-  const sidebar = state(pinned, width);
+function setup(pinned: boolean, width?: number, shownTab?: SidebarState['tab']) {
+  const sidebar = state(pinned, width, shownTab);
   const onDismiss = vi.fn();
   // The page around the sidebar: the ☰ button, the find bar's field and a link in the text.
   const toggle = document.createElement('button');
@@ -109,5 +110,18 @@ describe('sidebar', () => {
   test('the narrow-window limit never goes below the stored minimum width', () => {
     const { aside } = setup(true);
     expect(aside.style.getPropertyValue('--sidebar-min')).toBe(`${SIDEBAR_WIDTH.min}px`);
+  });
+
+  test('the Files tab on screen tells the state, and so does its going away', () => {
+    const { sidebar } = setup(true);
+    expect(sidebar.setFilesShown).toHaveBeenLastCalledWith(true);
+    unmount(mounted!);
+    mounted = null;
+    expect(sidebar.setFilesShown).toHaveBeenLastCalledWith(false);
+  });
+
+  test('the Outline tab does not count as showing the files', () => {
+    const { sidebar } = setup(true, 260, 'outline');
+    expect(sidebar.setFilesShown).not.toHaveBeenCalledWith(true);
   });
 });

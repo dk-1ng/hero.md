@@ -7,6 +7,11 @@
  * own sidebar does not move this one. Each change is still stored, so that the
  * next session starts from it. Whether an unpinned sidebar is open, and the
  * root, belong to this window only.
+ *
+ * Listing a large root is real work, so the tree is listed and watched only
+ * while someone can see it: a root is first listed and watched when the Files
+ * tab is shown, and a change on disk while the tab is not shown is listed
+ * once, when it shows again.
  */
 import { parentPath, type FileSystem, type TreeNode } from '../platform/fs';
 import { SIDEBAR_WIDTH, type Prefs, type PrefsStore } from '../platform/prefs';
@@ -38,6 +43,8 @@ export interface Sidebar {
   setTab(tab: SidebarTab): void;
   /** Kept within 180–480 px. */
   setWidth(px: number): void;
+  /** Whether the Files tab is on screen; the tree is listed and watched only once it has been. */
+  setFilesShown(shown: boolean): void;
   /**
    * A document was opened in this window. A click in the tree never moves the
    * root; any other way moves it to the file's folder when the file is outside it.
@@ -112,9 +119,16 @@ export function createSidebar(
   let rootId = 0;
   let listingId = 0;
   let unwatch: (() => void) | null = null;
+  /** Whether the Files tab is on screen. */
+  let filesShown = false;
+  /** The root whose watcher was started (by its number), if any. */
+  let watchedRoot: number | null = null;
+  /** The listing on screen may be out of date: list again when the files show. */
+  let stale = false;
 
   function list(dir: string, forRoot: number): void {
     const mine = ++listingId;
+    stale = false;
     const current = () => forRoot === rootId && mine === listingId;
     fs.listTree(dir).then(
       (listed) => {
@@ -134,23 +148,38 @@ export function createSidebar(
   function stopWatching(): void {
     unwatch?.();
     unwatch = null;
+    watchedRoot = null;
     rootId++;
+  }
+
+  function watch(dir: string): void {
+    const mine = rootId;
+    watchedRoot = mine;
+    fs.watchTree(dir, () => {
+      if (mine !== rootId) return;
+      if (filesShown) list(dir, mine);
+      else stale = true;
+    }).then((stop) => {
+      if (mine === rootId) unwatch = stop;
+      else stop();
+    }, fail('watch the folder'));
+  }
+
+  /** Brings the tree up to date with the disk, if the files are on screen. */
+  function refresh(): void {
+    if (!filesShown || root === null) return;
+    if (watchedRoot !== rootId) watch(root);
+    if (stale) list(root, rootId);
   }
 
   function setRoot(dir: string): void {
     if (root !== null && normalize(root) === normalize(dir)) return;
     stopWatching();
-    const mine = rootId;
     root = dir;
     tree = null;
     treeFailed = false;
-    fs.watchTree(dir, () => {
-      if (mine === rootId) list(dir, mine);
-    }).then((stop) => {
-      if (mine === rootId) unwatch = stop;
-      else stop();
-    }, fail('watch the folder'));
-    list(dir, mine);
+    stale = true;
+    refresh();
   }
 
   return {
@@ -192,6 +221,10 @@ export function createSidebar(
     setWidth(px) {
       const width = Math.round(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, px)));
       if (width !== get('width')) persist({ width });
+    },
+    setFilesShown(shown) {
+      filesShown = shown;
+      refresh();
     },
     documentOpened(path, origin) {
       if (origin === 'tree' || (root !== null && isInside(path, root))) return;

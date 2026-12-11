@@ -5,6 +5,7 @@
    * what is left. Unpinned and open, it lies over the text with a shadow and
    * moves nothing; a click outside it asks to close it.
    */
+  import { untrack } from 'svelte';
   import { cubicOut } from 'svelte/easing';
   import { t } from '../i18n';
   import type { Heading } from '../markdown/pipeline';
@@ -48,6 +49,14 @@
 
   const width = $derived(dragWidth ?? sidebar.width);
   const truncated = $derived(sidebar.tree ? hasCut(sidebar.tree) : false);
+
+  // The tree is listed only while it can be seen: the Files tab, in a sidebar on screen.
+  $effect(() => {
+    if (sidebar.tab !== 'files') return;
+    // Only the tab decides; what the state reads while it lists is not a reason to run again.
+    untrack(() => sidebar.setFilesShown(true));
+    return () => untrack(() => sidebar.setFilesShown(false));
+  });
 
   function hasCut(node: TreeNode): boolean {
     return node.truncated || node.children.some(hasCut);
