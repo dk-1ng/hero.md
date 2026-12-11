@@ -229,6 +229,26 @@ async function drawDiagrams(
   }
 }
 
+/**
+ * For a reload: puts a copy of each diagram already drawn in `page` in place of
+ * the source in `next` that matches it, in order. A diagram whose source did not
+ * change then has its drawn height from the start, and the text around it does
+ * not move when the diagrams are drawn again.
+ */
+export function keepDrawnDiagrams(page: ParentNode, next: ParentNode): void {
+  const drawn = new Map<string, HTMLElement[]>();
+  for (const el of page.querySelectorAll<HTMLElement>('.mermaid-diagram[data-mermaid]')) {
+    const source = el.dataset.mermaidSource;
+    if (source === undefined || !el.querySelector('svg')) continue;
+    drawn.set(source, [...(drawn.get(source) ?? []), el]);
+  }
+  if (drawn.size === 0) return;
+  for (const pre of next.querySelectorAll<HTMLElement>('pre[data-mermaid]')) {
+    const copy = drawn.get(pre.textContent ?? '')?.shift();
+    if (copy) pre.replaceWith(copy.cloneNode(true));
+  }
+}
+
 export async function enhance(container: HTMLElement, opts: EnhanceOptions): Promise<void> {
   for (const pre of container.querySelectorAll<HTMLElement>('pre')) {
     if (pre.hasAttribute('data-mermaid')) continue;

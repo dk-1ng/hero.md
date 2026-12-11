@@ -19,13 +19,16 @@
    * (a share of the view's height), so that the section being read is the one marked.
    */
   const ACTIVE_LINE = 0.25;
+
+  /** What a reader does to scroll: the wheel, the keys, the scroll bar or a touch. */
+  const READER_MOVES = ['wheel', 'keydown', 'pointerdown', 'touchstart'] as const;
 </script>
 
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { classifyLink, type LinkTarget } from '../document/links';
   import { t } from '../i18n';
-  import { enhance } from '../markdown/enhance';
+  import { enhance, keepDrawnDiagrams } from '../markdown/enhance';
   import { renderDocument, type Heading } from '../markdown/pipeline';
   import { createSlicer } from '../markdown/slice';
   import { activeHeadingId } from '../sidebar/outline';
@@ -249,6 +252,24 @@
     if (scrollToId(landed.id)) landed.top = scroller.scrollTop;
   }
 
+  /**
+   * Whether the reader has scrolled, by any means, since a reload put the page
+   * back where they were. Its scroll offset cannot tell: the browser moves it
+   * too, to keep the text below a block that grows in place.
+   */
+  let readerMoved = false;
+  const onReaderMove = () => (readerMoved = true);
+
+  /**
+   * A diagram above the reader that changed is drawn after the reload put the
+   * page back, and its height changes: the place is restored again, unless the
+   * reader has moved or asked for a heading since.
+   */
+  function holdAnchor(render: number, anchor: ScrollAnchor | null): void {
+    if (render !== latest || !anchor || readerMoved || landed) return;
+    restoreAnchor(scroller, anchor);
+  }
+
   /** The headings in the page, in document order, with their elements. */
   let headingElements: { id: string; el: Element }[] = [];
   /** What `onActiveHeading` was last told; undefined before the first call. */
@@ -335,9 +356,12 @@
     if (render !== latest) return;
 
     const sameDocument = path === shownPath;
+    // Diagrams that did not change go in already drawn, at their own height.
+    if (sameDocument) keepDrawnDiagrams(content, body);
     const anchor = sameDocument
       ? relocateAnchor(captureAnchor(scroller), content.children, body.children)
       : null;
+    readerMoved = false;
     if (!sameDocument) {
       scroller.scrollTop = 0;
       // Another document: whatever it starts in is news, even an id the last one had.
@@ -355,6 +379,7 @@
     runFind(false);
     void enhance(content, { theme: theme.resolved, copyLabel: t.reader.copyCode }).then(() => {
       holdLanding(render);
+      holdAnchor(render, anchor);
       if (render === latest) {
         reportActive();
         // Highlighted code and diagrams replace nodes: the matches are looked up again.
@@ -407,9 +432,11 @@
     content.addEventListener('auxclick', stopMiddle);
     content.addEventListener('mousedown', stopMiddle);
     scroller.addEventListener('scroll', scheduleActive, { passive: true });
+    for (const type of READER_MOVES) scroller.addEventListener(type, onReaderMove, { passive: true });
     window.addEventListener('resize', scheduleActive);
     return () => {
       scroller.removeEventListener('scroll', scheduleActive);
+      for (const type of READER_MOVES) scroller.removeEventListener(type, onReaderMove);
       window.removeEventListener('resize', scheduleActive);
       cancelAnimationFrame(activeFrame);
       content.removeEventListener('click', onClick);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { enhance } from './enhance';
+import { enhance, keepDrawnDiagrams } from './enhance';
 import { renderMarkdown } from './pipeline';
 
 const opts = { theme: 'light', copyLabel: 'Copy code' } as const;
@@ -131,5 +131,40 @@ describe('invalid mermaid', () => {
     await expect(enhance(c, opts)).resolves.toBeUndefined();
     expect(c.querySelectorAll('[data-mermaid]')).toHaveLength(2);
     expect(c.querySelectorAll('button')).toHaveLength(1);
+  });
+});
+
+describe('drawn diagrams on a reload', () => {
+  const drawn = (source: string) =>
+    `<div class="mermaid-diagram" data-mermaid data-mermaid-source="${source}"><svg id="d-${source.length}"></svg></div>`;
+  const pending = (source: string) => `<pre class="mermaid-source" data-mermaid>${source}</pre>`;
+
+  test('a source that was already drawn takes a copy of its drawing, so it has its height at once', () => {
+    const page = mount(`<p>a</p>${drawn('graph TD; A--&gt;B')}<p>b</p>`);
+    const next = mount(`<p>a, edited</p>${pending('graph TD; A--&gt;B')}<p>b</p>`);
+    keepDrawnDiagrams(page, next);
+    const block = next.children[1] as HTMLElement;
+    expect(block.className).toBe('mermaid-diagram');
+    expect(block.hasAttribute('data-mermaid')).toBe(true);
+    expect(block.dataset.mermaidSource).toBe('graph TD; A-->B');
+    expect(block.querySelector('svg')).not.toBeNull();
+    // The page keeps its own until the new content replaces it.
+    expect(page.querySelector('.mermaid-diagram svg')).not.toBeNull();
+  });
+
+  test('an edited source stays a source, to be drawn again', () => {
+    const page = mount(drawn('graph TD; A--&gt;B'));
+    const next = mount(pending('graph TD; A--&gt;C'));
+    keepDrawnDiagrams(page, next);
+    expect(next.querySelector('pre.mermaid-source')?.textContent).toBe('graph TD; A-->C');
+    expect(next.querySelector('.mermaid-diagram')).toBeNull();
+  });
+
+  test('each drawing is used once, in order, for repeated sources', () => {
+    const page = mount(drawn('x') + drawn('y'));
+    const next = mount(pending('x') + pending('y') + pending('x'));
+    keepDrawnDiagrams(page, next);
+    expect([...next.children].map((el) => el.tagName)).toEqual(['DIV', 'DIV', 'PRE']);
+    expect((next.children[1] as HTMLElement).dataset.mermaidSource).toBe('y');
   });
 });
