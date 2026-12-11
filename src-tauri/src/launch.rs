@@ -86,7 +86,10 @@ mod tests {
         wide.push(0xD800);
         wide.extend(".md".encode_utf16());
         let args = args_lossy([OsString::from("app.exe"), OsString::from_wide(&wide)]);
-        assert_eq!(args, vec!["app.exe".to_string(), "C:\\a\u{FFFD}.md".to_string()]);
+        assert_eq!(
+            args,
+            vec!["app.exe".to_string(), "C:\\a\u{FFFD}.md".to_string()]
+        );
     }
 
     #[test]
