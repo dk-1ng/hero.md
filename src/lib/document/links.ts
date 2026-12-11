@@ -83,8 +83,10 @@ export function classifyLink(href: string, docPath: string): LinkTarget {
   if (scheme && !(scheme[1].length === 1 && /^[\\/]/.test(target.slice(2)))) {
     const name = scheme[1].toLowerCase();
     if (name !== 'http' && name !== 'https' && name !== 'mailto') return BLOCKED;
-    if (name !== 'mailto' && !URL.canParse(text)) return BLOCKED;
-    return { kind: 'external', url: text };
+    // The opener's scope matches the scheme as written: hand it over in lower case.
+    if (name === 'mailto') return { kind: 'external', url: `mailto:${text.slice(scheme[1].length + 1)}` };
+    if (!URL.canParse(text)) return BLOCKED;
+    return { kind: 'external', url: new URL(text).href };
   }
 
   const query = target.indexOf('?');

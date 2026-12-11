@@ -18,13 +18,23 @@ describe('classifyLink', () => {
     expect(classifyLink('#%E0%A4%A', doc)).toEqual({ kind: 'anchor', id: '%E0%A4%A' });
   });
 
-  test('http and https are external', () => {
-    expect(classifyLink('https://x.y', doc)).toEqual({ kind: 'external', url: 'https://x.y' });
-    expect(classifyLink('HTTP://x.y/a?b=1#c', doc)).toEqual({ kind: 'external', url: 'HTTP://x.y/a?b=1#c' });
+  test('http and https are external, in the form the opener matches', () => {
+    expect(classifyLink('https://x.y', doc)).toEqual({ kind: 'external', url: 'https://x.y/' });
+    expect(classifyLink('https://x.y/a?b=1#c', doc)).toEqual({ kind: 'external', url: 'https://x.y/a?b=1#c' });
+  });
+
+  test('an upper-case web scheme is written in lower case, as the opener expects', () => {
+    expect(classifyLink('HTTP://x.y/a?b=1#c', doc)).toEqual({ kind: 'external', url: 'http://x.y/a?b=1#c' });
+    expect(classifyLink('Https://Example.COM/Path', doc)).toEqual({ kind: 'external', url: 'https://example.com/Path' });
   });
 
   test('mailto is external', () => {
     expect(classifyLink('mailto:a@b.c', doc)).toEqual({ kind: 'external', url: 'mailto:a@b.c' });
+  });
+
+  test('an upper-case mailto scheme is written in lower case and the address is kept', () => {
+    expect(classifyLink('Mailto:Ana@B.c?subject=Oi', doc)).toEqual({ kind: 'external', url: 'mailto:Ana@B.c?subject=Oi' });
+    expect(classifyLink('MAILTO:a@b.c', doc)).toEqual({ kind: 'external', url: 'mailto:a@b.c' });
   });
 
   test('a sibling markdown file resolves against the document folder', () => {
