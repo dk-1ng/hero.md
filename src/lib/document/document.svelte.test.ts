@@ -110,6 +110,46 @@ describe('document state', () => {
     expect(doc.status).toBe('ready');
   });
 
+  test('a reload that fails while another program holds the file tries again', async () => {
+    const disk = fakeFs({ 'C:\\a.md': 'one' });
+    const read = disk.fs.read;
+    let failures = 2;
+    const doc = createDocument(disk.fs);
+    await doc.open('C:\\a.md');
+    disk.fs.read = async (path) => {
+      if (failures-- > 0) throw { kind: 'io', message: 'sharing violation' } satisfies FsError;
+      return read(path);
+    };
+    const statuses: string[] = [];
+    await disk.change('C:\\a.md', 'modified', 'two');
+    const end = Date.now() + 3000;
+    while (doc.source !== 'two' && Date.now() < end) {
+      statuses.push(doc.status);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(doc.source).toBe('two');
+    expect(doc.status).toBe('ready');
+    // No notice came and went while it tried.
+    expect(statuses).not.toContain('error');
+  });
+
+  test('a reload that keeps failing settles on the error and keeps the content', async () => {
+    const disk = fakeFs({ 'C:\\a.md': 'one' });
+    const doc = createDocument(disk.fs);
+    await doc.open('C:\\a.md');
+    let reads = 0;
+    disk.fs.read = async () => {
+      reads++;
+      throw { kind: 'io', message: 'sharing violation' } satisfies FsError;
+    };
+    await disk.change('C:\\a.md', 'modified');
+    const end = Date.now() + 3000;
+    while (doc.status !== 'error' && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    expect(doc.status).toBe('error');
+    expect(doc.source).toBe('one');
+    expect(reads).toBeGreaterThan(1);
+  });
+
   test('a removal keeps the content', async () => {
     const disk = fakeFs({ 'C:\\a.md': 'one' });
     const doc = createDocument(disk.fs);

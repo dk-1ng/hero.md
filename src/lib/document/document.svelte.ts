@@ -6,6 +6,9 @@ import { isFsError, type FileSystem, type FsError } from '../platform/fs';
 
 export type DocStatus = 'empty' | 'loading' | 'ready' | 'missing' | 'error';
 
+/** Pauses before each new attempt of a reload that failed with an I/O error. */
+const RELOAD_RETRY_MS = [150, 400];
+
 export interface DocumentState {
   readonly path: string | null;
   readonly source: string;
@@ -48,29 +51,45 @@ export function createDocument(
     void Promise.resolve(notifyShell?.(value)).catch(() => {});
   };
 
-  /** Reads the current file and applies the result, unless a newer read or open came first. */
+  /**
+   * Reads the current file and applies the result, unless a newer read or open
+   * came first. A reload that fails with an I/O error (an editor or a virus
+   * scanner may still hold the file) tries again a little later before it
+   * settles on the error.
+   */
   async function load(gen: number, target: string, keepContent: boolean): Promise<void> {
     const read = ++readCount;
     const current = () => gen === generation && read === readCount;
-    try {
-      const file = await fs.read(target);
-      if (!current()) return;
-      source = file.text;
-      status = 'ready';
-      error = null;
-      errorKind = null;
-    } catch (e) {
-      if (!current()) return;
-      if (isFsError(e) && e.kind === 'notFound') {
-        // Moved or deleted: whatever was on screen stays there.
-        status = 'missing';
+    const retries = keepContent ? [...RELOAD_RETRY_MS] : [];
+    for (;;) {
+      try {
+        const file = await fs.read(target);
+        if (!current()) return;
+        source = file.text;
+        status = 'ready';
         error = null;
         errorKind = null;
-      } else {
-        status = 'error';
-        error = isFsError(e) ? e.message : String(e);
-        errorKind = isFsError(e) ? e.kind : null;
-        if (!keepContent) source = '';
+        return;
+      } catch (e) {
+        if (!current()) return;
+        const wait = isFsError(e) && e.kind === 'io' ? retries.shift() : undefined;
+        if (wait !== undefined) {
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          if (!current()) return;
+          continue;
+        }
+        if (isFsError(e) && e.kind === 'notFound') {
+          // Moved or deleted: whatever was on screen stays there.
+          status = 'missing';
+          error = null;
+          errorKind = null;
+        } else {
+          status = 'error';
+          error = isFsError(e) ? e.message : String(e);
+          errorKind = isFsError(e) ? e.kind : null;
+          if (!keepContent) source = '';
+        }
+        return;
       }
     }
   }
