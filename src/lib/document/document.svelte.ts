@@ -2,7 +2,7 @@
  * The document of a window: which file, its text, and how it stands on disk.
  * Views (the reader now, an editor later) only receive the text from here.
  */
-import { isFsError, type FileSystem } from '../platform/fs';
+import { isFsError, type FileSystem, type FsError } from '../platform/fs';
 
 export type DocStatus = 'empty' | 'loading' | 'ready' | 'missing' | 'error';
 
@@ -11,6 +11,8 @@ export interface DocumentState {
   readonly source: string;
   readonly status: DocStatus;
   readonly error: string | null;
+  /** What kind of failure `error` is, as the shell reports it (null: no error, or not one of the shell's). */
+  readonly errorKind: FsError['kind'] | null;
   /** Reads the file, watches it, and tells the shell this window shows it. */
   open(path: string): Promise<void>;
   close(): void;
@@ -28,6 +30,7 @@ export function createDocument(
   let source = $state('');
   let status = $state<DocStatus>('empty');
   let error = $state<string | null>(null);
+  let errorKind = $state<FsError['kind'] | null>(null);
 
   /** Incremented by every open and close: work started for an older one is dropped. */
   let generation = 0;
@@ -55,15 +58,18 @@ export function createDocument(
       source = file.text;
       status = 'ready';
       error = null;
+      errorKind = null;
     } catch (e) {
       if (!current()) return;
       if (isFsError(e) && e.kind === 'notFound') {
         // Moved or deleted: whatever was on screen stays there.
         status = 'missing';
         error = null;
+        errorKind = null;
       } else {
         status = 'error';
         error = isFsError(e) ? e.message : String(e);
+        errorKind = isFsError(e) ? e.kind : null;
         if (!keepContent) source = '';
       }
     }
@@ -76,6 +82,7 @@ export function createDocument(
     source = '';
     status = 'loading';
     error = null;
+    errorKind = null;
 
     // Watching starts before the first read, so a change in between is not lost.
     const watching = fs
@@ -109,6 +116,7 @@ export function createDocument(
     source = '';
     status = 'empty';
     error = null;
+    errorKind = null;
     tell(null);
   }
 
@@ -124,6 +132,9 @@ export function createDocument(
     },
     get error() {
       return error;
+    },
+    get errorKind() {
+      return errorKind;
     },
     open,
     close,

@@ -20,6 +20,7 @@ const en = {
     missing: 'This file was moved or deleted. You are reading the last version opened.',
     notFound: 'This file could not be found. It may have been moved or deleted.',
     unreadable: 'This file could not be read.',
+    tooLarge: 'This file is too large to open. hero.md opens files up to 20 MB.',
     recentGone: 'That file or folder no longer exists. It was removed from the recent list.',
     linkTargetFailed: 'The link could not be opened.',
     editorFailed: 'The file could not be opened in the external editor.',

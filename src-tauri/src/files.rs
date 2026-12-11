@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::AppError;
 
-pub const MAX_DOC_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_DOC_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,6 +275,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let result = read_document_at(dir.path(), MAX_DOC_BYTES);
         assert!(matches!(result, Err(AppError::Io(_))));
+    }
+
+    #[test]
+    fn the_document_limit_is_20_mb() {
+        assert_eq!(MAX_DOC_BYTES, 20 * 1024 * 1024);
     }
 
     #[test]

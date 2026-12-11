@@ -58,10 +58,10 @@
     return (relative: string) => (from ? fs.toAssetUrl(resolvePath(from, relative)) : relative);
   });
 
-  /** What the notice says, if anything: the file is gone, or could not be read. */
+  /** What the notice says, if anything: the file is gone, too large, or could not be read. */
   const notice = $derived.by(() => {
     if (doc.status === 'missing') return doc.source ? t.notice.missing : t.notice.notFound;
-    if (doc.status === 'error') return t.notice.unreadable;
+    if (doc.status === 'error') return doc.errorKind === 'tooLarge' ? t.notice.tooLarge : t.notice.unreadable;
     return null;
   });
 

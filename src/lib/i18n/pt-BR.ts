@@ -21,6 +21,7 @@ const ptBR: Messages = {
     missing: 'Este arquivo foi movido ou apagado. Você está lendo a última versão aberta.',
     notFound: 'Este arquivo não foi encontrado. Ele pode ter sido movido ou apagado.',
     unreadable: 'Não foi possível ler este arquivo.',
+    tooLarge: 'Este arquivo é grande demais para abrir. O hero.md abre arquivos de até 20 MB.',
     recentGone: 'Esse arquivo ou pasta não existe mais. Ele foi removido da lista de recentes.',
     editorFailed: 'Não foi possível abrir o arquivo no editor externo.',
     linkTargetFailed: 'Não foi possível abrir o link.',

@@ -49,6 +49,7 @@ describe('document state', () => {
     expect(doc.path).toBeNull();
     expect(doc.source).toBe('');
     expect(doc.error).toBeNull();
+    expect(doc.errorKind).toBeNull();
   });
 
   test('open loads the text', async () => {
@@ -83,6 +84,21 @@ describe('document state', () => {
     await doc.open('C:\\big.md');
     expect(doc.status).toBe('error');
     expect(doc.error).toBe('C:\\big.md: larger than 52428800 bytes');
+    expect(doc.errorKind).toBe('tooLarge');
+  });
+
+  test('the error kind is cleared by a later successful read', async () => {
+    const disk = fakeFs({ 'C:\\a.md': 'a' });
+    const read = disk.fs.read;
+    disk.fs.read = async () => {
+      throw { kind: 'tooLarge', message: 'too large' } satisfies FsError;
+    };
+    const doc = createDocument(disk.fs);
+    await doc.open('C:\\a.md');
+    expect(doc.errorKind).toBe('tooLarge');
+    disk.fs.read = read;
+    await doc.open('C:\\a.md');
+    expect(doc.errorKind).toBeNull();
   });
 
   test('a modification reloads', async () => {

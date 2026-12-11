@@ -11,6 +11,8 @@ const world = vi.hoisted(() => ({
   files: new Map<string, string>(),
   /** Reads of these paths wait for the promise. */
   gates: new Map<string, Promise<void>>(),
+  /** Reads of these paths fail with the error. */
+  readErrors: new Map<string, unknown>(),
   stored: {} as Record<string, unknown>,
   /** Reading the preference store waits for this. */
   prefsGate: Promise.resolve() as Promise<void>,
@@ -66,6 +68,7 @@ vi.mock('./lib/platform/fs', async (importOriginal) => {
   const fs: FileSystem = {
     async read(path) {
       await world.gates.get(path);
+      if (world.readErrors.has(path)) throw world.readErrors.get(path);
       const text = world.files.get(path);
       if (text === undefined) throw { kind: 'notFound', message: path };
       return { path, text, modifiedMs: 1, size: text.length };
@@ -126,6 +129,7 @@ let stop: (() => void) | null = null;
 beforeEach(async () => {
   world.files.clear();
   world.gates.clear();
+  world.readErrors.clear();
   world.stored = {};
   world.prefsGate = Promise.resolve();
   world.initial = null;
@@ -532,5 +536,19 @@ describe('the external editor', () => {
     app.key(ctrl('e'));
     await until(() => document.querySelector('.notice') !== null);
     expect(world.stored.editorPath).toBe('C:\\ed\\ed.exe');
+  });
+});
+
+describe('notices', () => {
+  const noticeText = () => document.querySelector('.notice')?.textContent?.trim();
+
+  test('a file over the size limit says so, not that it could not be read', async () => {
+    const { t } = await import('./lib/i18n');
+    world.initial = 'C:\\d\\big.md';
+    world.readErrors.set('C:\\d\\big.md', { kind: 'tooLarge', message: 'C:\\d\\big.md: larger than the limit' });
+    await start();
+    await until(() => noticeText() !== undefined);
+    expect(t.notice.tooLarge).not.toBe(t.notice.unreadable);
+    expect(noticeText()).toBe(t.notice.tooLarge);
   });
 });
