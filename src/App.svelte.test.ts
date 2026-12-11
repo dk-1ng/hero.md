@@ -34,6 +34,10 @@ const world = vi.hoisted(() => ({
   editorErrors: [] as unknown[],
   /** The labels of every Copy menu shown. */
   copyMenus: [] as string[],
+  /** Paths handed to windows of their own. */
+  windows: [] as string[],
+  /** The window's handlers for files dragged over it. */
+  drag: null as { hover: (paths: string[] | null) => void; drop: (paths: string[]) => void } | null,
   /** A new store for every test: mocked modules outlive `vi.resetModules`. */
   prefs: null as PrefsStore | null,
 }));
@@ -51,12 +55,15 @@ vi.mock('./lib/platform/shell', () => ({
   openExternal: async () => {},
   openPathDefault: async () => {},
   revealInFolder: async () => {},
-  openWindow: async () => {},
+  openWindow: async (path?: string) => void world.windows.push(path ?? ''),
   openInEditor: async (editor: string, file: string) => {
     world.editorCalls.push([editor, file]);
     if (world.editorErrors.length > 0) throw world.editorErrors.shift();
   },
-  onFileDrop: async () => () => {},
+  onFileDrop: async (handlers: NonNullable<typeof world.drag>) => {
+    world.drag = handlers;
+    return () => {};
+  },
   showCopyMenu: async (label: string) => void world.copyMenus.push(label),
   appVersion: async () => '0.0.0',
   appWindow: {
@@ -141,6 +148,8 @@ beforeEach(async () => {
   world.listed = [];
   world.reads = [];
   world.copyMenus = [];
+  world.windows = [];
+  world.drag = null;
   world.stored = {};
   world.prefsGate = Promise.resolve();
   world.initial = null;
@@ -658,5 +667,71 @@ describe('the context menu', () => {
     await until(() => world.copyMenus.length === 1);
     expect(world.copyMenus).toEqual([t.contextMenu.copy]);
     window.getSelection()!.removeAllRanges();
+  });
+});
+
+describe('keys and dropped files', () => {
+  const titleText = () => document.querySelector('.title-bar .title')?.textContent;
+
+  test('Ctrl+O opens the chosen file in this window and remembers it', async () => {
+    world.files.set('C:\\e\\b.md', '# B');
+    world.picked = 'C:\\e\\b.md';
+    const app = await openDocument();
+    const event = app.key(ctrl('o'), document.body);
+    expect(event.defaultPrevented).toBe(true);
+    await until(() => titleText() === 'b.md');
+    await until(() => JSON.stringify(world.stored.recents ?? []).includes('C:\\\\e\\\\b.md'));
+  });
+
+  test('Ctrl+O cancelled keeps the document', async () => {
+    world.picked = null;
+    const app = await openDocument();
+    app.key(ctrl('o'), document.body);
+    await tick();
+    await tick();
+    expect(titleText()).toBe('a.md');
+  });
+
+  test('Ctrl+Shift+L opens the sidebar and closes it again', async () => {
+    const app = await openDocument();
+    expect(sidebar()).toBeNull();
+    const event = app.key({ key: 'L', code: 'KeyL', ctrlKey: true, shiftKey: true }, document.body);
+    expect(event.defaultPrevented).toBe(true);
+    await until(() => sidebar() !== null);
+    app.key({ key: 'L', code: 'KeyL', ctrlKey: true, shiftKey: true }, document.body);
+    await until(() => sidebar() === null);
+  });
+
+  test('Ctrl+Shift+T switches between the light and dark themes and stores the choice', async () => {
+    const app = await openDocument();
+    await until(() => world.prefs!.loaded);
+    const toggleTheme = () => app.key({ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true }, document.body);
+    expect(toggleTheme().defaultPrevented).toBe(true);
+    await until(() => world.stored.theme === 'dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    toggleTheme();
+    await until(() => world.stored.theme === 'light');
+    expect(document.documentElement.dataset.theme).toBe('light');
+  });
+
+  test('dropped Markdown files: the first opens here, the others in windows of their own, the rest is ignored', async () => {
+    world.files.set('C:\\e\\b.md', '# B');
+    await openDocument();
+    await until(() => world.drag !== null);
+    world.drag!.hover(['C:\\e\\b.md']);
+    await until(() => document.querySelector('.drop') !== null);
+    world.drag!.hover(null);
+    world.drag!.drop(['C:\\e\\notes.txt', 'C:\\e\\b.md', 'C:\\e\\c.MARKDOWN', 'C:\\e\\pic.png']);
+    await until(() => titleText() === 'b.md');
+    expect(world.windows).toEqual(['C:\\e\\c.MARKDOWN']);
+    expect(document.querySelector('.drop')).toBeNull();
+  });
+
+  test('dragging only other files over the window shows no hint', async () => {
+    await openDocument();
+    await until(() => world.drag !== null);
+    world.drag!.hover(['C:\\e\\pic.png']);
+    await tick();
+    expect(document.querySelector('.drop')).toBeNull();
   });
 });
