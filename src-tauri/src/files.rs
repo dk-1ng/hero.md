@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use encoding_rs::{Encoding, WINDOWS_1252};
+use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, WINDOWS_1252};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
@@ -23,19 +23,74 @@ pub struct DocumentPayload {
     pub size: u64,
 }
 
-/// Decodes file bytes: a BOM decides; without one, strict UTF-8, then Windows-1252.
+/// Decodes file bytes. A BOM decides; without one, UTF-16 is recognized by its
+/// NUL bytes, then UTF-8 is tried, and Windows-1252 (which cannot fail) is the
+/// last resort. Text that is UTF-8 apart from a few damaged bytes stays UTF-8,
+/// with a replacement character for each damaged sequence.
 pub fn decode_text(bytes: &[u8]) -> String {
     if let Some((encoding, bom_len)) = Encoding::for_bom(bytes) {
         let (text, _) = encoding.decode_without_bom_handling(&bytes[bom_len..]);
         return text.into_owned();
     }
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_owned(),
-        Err(_) => WINDOWS_1252
-            .decode_without_bom_handling(bytes)
-            .0
-            .into_owned(),
+    if let Some(encoding) = utf16_without_bom(bytes) {
+        return encoding.decode_without_bom_handling(bytes).0.into_owned();
     }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    if mostly_utf8(bytes) {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    WINDOWS_1252
+        .decode_without_bom_handling(bytes)
+        .0
+        .into_owned()
+}
+
+/// How much of the start of a file is looked at to recognize UTF-16.
+const UTF16_SAMPLE: usize = 1024;
+
+/// UTF-16 without a BOM, recognized by its NUL pattern: text in Latin
+/// script has a zero in the high byte of nearly every unit, so one side of
+/// each byte pair is mostly NUL and the other side almost never is.
+fn utf16_without_bom(bytes: &[u8]) -> Option<&'static Encoding> {
+    let sample = &bytes[..bytes.len().min(UTF16_SAMPLE) & !1];
+    let units = sample.len() / 2;
+    if units == 0 {
+        return None;
+    }
+    let zeros = |offset: usize| {
+        sample
+            .iter()
+            .skip(offset)
+            .step_by(2)
+            .filter(|&&b| b == 0)
+            .count()
+    };
+    let (even, odd) = (zeros(0), zeros(1));
+    // At least half the units have a zero on one side; at most a tenth on the other.
+    let pattern = |high: usize, low: usize| high * 2 >= units && low * 10 <= units;
+    if pattern(odd, even) {
+        Some(UTF_16LE)
+    } else if pattern(even, odd) {
+        Some(UTF_16BE)
+    } else {
+        None
+    }
+}
+
+/// Whether invalid UTF-8 is rare enough to be damage in a UTF-8 file: there
+/// are fewer invalid sequences than well-formed multi-byte characters, so
+/// decoding as UTF-8 spoils fewer characters than reading it as Windows-1252.
+fn mostly_utf8(bytes: &[u8]) -> bool {
+    let (mut invalid, mut multibyte) = (0usize, 0usize);
+    for chunk in bytes.utf8_chunks() {
+        multibyte += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        if !chunk.invalid().is_empty() {
+            invalid += 1;
+        }
+    }
+    invalid < multibyte
 }
 
 /// `true` for the extensions `md` and `markdown`, in any letter case.
@@ -158,6 +213,46 @@ mod tests {
     #[test]
     fn decode_invalid_bytes_does_not_fail() {
         assert!(decode_text(&[0xFF, 0xFF, 0xFF, 0x41]).contains('A'));
+    }
+
+    #[test]
+    fn decode_mostly_utf8_with_a_stray_byte_keeps_the_utf8_text() {
+        // One damaged byte must not turn every accented letter into two wrong ones.
+        let mut bytes = "ação é útil, já vou".as_bytes().to_vec();
+        bytes.push(0xFF);
+        bytes.extend("! olá".as_bytes());
+        assert_eq!(decode_text(&bytes), "ação é útil, já vou\u{FFFD}! olá");
+    }
+
+    #[test]
+    fn decode_windows_1252_text_with_many_accents_stays_windows_1252() {
+        // Every accented letter is an invalid sequence in UTF-8: the file is not UTF-8.
+        let bytes = [
+            b'a', 0xE7, 0xE3, b'o', b' ', 0xE9, b' ', 0xFA, b't', b'i', b'l',
+        ];
+        assert_eq!(decode_text(&bytes), "ação é útil");
+    }
+
+    #[test]
+    fn decode_utf16le_without_bom() {
+        assert_eq!(
+            decode_text(&utf16le("# Título\n\nolá, mundo")),
+            "# Título\n\nolá, mundo"
+        );
+    }
+
+    #[test]
+    fn decode_utf16be_without_bom() {
+        assert_eq!(
+            decode_text(&utf16be("# Título\n\nolá, mundo")),
+            "# Título\n\nolá, mundo"
+        );
+    }
+
+    #[test]
+    fn decode_utf8_with_a_few_nul_bytes_is_not_utf16() {
+        let text = "# notes\0 with a NUL and plain text after it";
+        assert_eq!(decode_text(text.as_bytes()), text);
     }
 
     #[test]
