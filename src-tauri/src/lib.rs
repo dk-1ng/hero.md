@@ -190,6 +190,20 @@ mod capability_tests {
         assert!(matches_as_written(&scope, "\\\\?\\C:\\dir\\a.pdf"));
     }
 
+    /// On Windows the asset protocol is reached as `http://asset.localhost`;
+    /// the `asset:` scheme is never used there and is not allowed either.
+    #[test]
+    fn images_may_come_from_the_asset_host_but_not_the_asset_scheme() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let img_src = config["app"]["security"]["csp"]["img-src"]
+            .as_str()
+            .unwrap();
+        let sources: Vec<&str> = img_src.split_whitespace().collect();
+        assert!(sources.contains(&"http://asset.localhost"), "{img_src}");
+        assert!(!sources.contains(&"asset:"), "{img_src}");
+    }
+
     #[test]
     fn asset_scope_serves_existing_images_and_refuses_network_and_device_paths() {
         let scope = scope(asset_patterns());

@@ -151,20 +151,45 @@ pub fn read_document_at(path: &Path, max_bytes: u64) -> Result<DocumentPayload, 
     })
 }
 
-/// Reads a document and, only after a successful read, grants the asset
-/// protocol access to the file's folder so local images can load.
+/// Whether the asset protocol needs a grant to serve images next to a
+/// document in `folder` (canonical form). The static scope in tauri.conf.json
+/// already serves image files on every local drive (`\\?\C:\...`), so only a
+/// folder elsewhere, such as a mapped network drive, needs one.
+pub fn needs_folder_grant(folder: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    !matches!(
+        folder.components().next(),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::VerbatimDisk(_))
+    )
+}
+
+/// Reads a document. Its folder is granted to the asset protocol only when
+/// the static image scope does not reach it (see `needs_folder_grant`); the
+/// scope API takes whole folders, not patterns. A grant that fails costs the
+/// images, not the document.
 #[tauri::command]
 pub async fn read_document(app: AppHandle, path: String) -> Result<DocumentPayload, AppError> {
-    let read_path = path.clone();
-    let payload = tauri::async_runtime::spawn_blocking(move || {
-        read_document_at(Path::new(&read_path), MAX_DOC_BYTES)
+    let (payload, grant) = tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&path);
+        let payload = read_document_at(path, MAX_DOC_BYTES)?;
+        // Resolving the folder touches the disk (or the network): done here, off the async runtime.
+        let grant = path
+            .parent()
+            .filter(|dir| {
+                needs_folder_grant(&dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()))
+            })
+            .map(Path::to_path_buf);
+        Ok::<_, AppError>((payload, grant))
     })
     .await
     .map_err(|e| AppError::Io(e.to_string()))??;
-    if let Some(dir) = Path::new(&payload.path).parent() {
-        app.asset_protocol_scope()
-            .allow_directory(dir, true)
-            .map_err(|e| AppError::Io(e.to_string()))?;
+    if let Some(dir) = grant
+        && let Err(err) = app.asset_protocol_scope().allow_directory(&dir, true)
+    {
+        eprintln!(
+            "hero.md: could not allow images in {}: {err}",
+            dir.display()
+        );
     }
     Ok(payload)
 }
@@ -275,6 +300,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let result = read_document_at(dir.path(), MAX_DOC_BYTES);
         assert!(matches!(result, Err(AppError::Io(_))));
+    }
+
+    #[test]
+    fn a_folder_on_a_local_drive_needs_no_grant() {
+        // The static asset scope already serves images on every local drive.
+        assert!(!needs_folder_grant(Path::new(r"\\?\C:\Users\DK")));
+        assert!(!needs_folder_grant(Path::new(r"\\?\D:\")));
+    }
+
+    #[test]
+    fn a_folder_elsewhere_needs_a_grant() {
+        // A mapped network drive resolves to a share.
+        assert!(needs_folder_grant(Path::new(r"\\?\UNC\server\share\docs")));
+        assert!(needs_folder_grant(Path::new(r"\\server\share\docs")));
     }
 
     #[test]
