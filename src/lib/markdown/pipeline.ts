@@ -1,4 +1,5 @@
 import { highlightCode } from './highlight';
+import { absoluteImagePath } from './local-image';
 import { loadMathStyles, renderMath } from './math';
 import type { Fill, ParsedHeading, ParsedMarkdown } from './parse';
 import { sanitize } from './sanitize';
@@ -90,11 +91,23 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
 }
 
-/** Resolves the sources of local images; any other non-web source is removed. */
-function resolveImages(root: Element, resolveImage: (src: string) => string): void {
+/**
+ * Resolves the sources of local images: relative ones and image files named by
+ * their absolute path on a local drive. Any other non-web source is removed.
+ * Without a resolver, relative sources are left as written and absolute ones
+ * are removed.
+ */
+function resolveImages(root: Element, resolveImage: ((src: string) => string) | undefined): void {
   for (const img of root.querySelectorAll('img[src]')) {
     const src = img.getAttribute('src') ?? '';
     if (isWebSource(src)) continue;
+    const local = absoluteImagePath(src);
+    if (local !== null) {
+      if (resolveImage) img.setAttribute('src', resolveImage(local));
+      else img.removeAttribute('src');
+      continue;
+    }
+    if (!resolveImage) continue;
     const decoded = decodeSource(src);
     // Classified before and after decoding: `%5C%5Cserver` is a UNC path.
     if (isRelativePath(src) && isRelativePath(decoded)) {
@@ -193,7 +206,7 @@ export async function renderDocument(
       cell.removeAttribute(parsed.align);
       if (ALIGNMENTS.has(value)) cell.setAttribute('align', value);
     }
-    if (resolveImage) resolveImages(part, resolveImage);
+    resolveImages(part, resolveImage);
     // Parsed on its own, a chunk loses its leading whitespace, which parsed as
     // part of the whole would have been a text node. Put it back.
     const lead = /^[\t\n\f\r ]*/.exec(chunk)?.[0] ?? '';

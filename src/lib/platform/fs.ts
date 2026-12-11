@@ -112,15 +112,18 @@ export function parentPath(path: string): string {
 /**
  * The absolute path of `relative` (as written in a document, with `/` or `\`)
  * seen from the folder of `fromFile`. A leading separator means the root of
- * the document's drive. A query or fragment is not part of a file name.
+ * the document's drive; a path that starts with a drive (`D:\img\a.png`)
+ * stands on its own. A query or fragment is not part of a file name.
  */
 export function resolvePath(fromFile: string, relative: string): string {
   const [base] = relative.split(/[?#]/, 1);
+  const own = /^([A-Za-z]:)([\\/].*)$/.exec(base);
   const parts = fromFile.split(/[\\/]+/);
-  const drive = parts.shift() ?? '';
+  const drive = own ? own[1] : (parts.shift() ?? '');
   parts.pop(); // the file name
-  const segments = /^[\\/]/.test(base) ? [] : parts;
-  for (const segment of base.split(/[\\/]+/)) {
+  const rest = own ? own[2] : base;
+  const segments = /^[\\/]/.test(rest) ? [] : parts;
+  for (const segment of rest.split(/[\\/]+/)) {
     if (segment === '' || segment === '.') continue;
     if (segment === '..') segments.pop();
     else segments.push(segment);

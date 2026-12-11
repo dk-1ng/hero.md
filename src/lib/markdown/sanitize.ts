@@ -1,4 +1,5 @@
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
+import { absoluteImagePath } from './local-image';
 
 /**
  * The security boundary of the app: everything rendered from a document goes
@@ -62,6 +63,14 @@ function instance(): DOMPurify {
     }
     el.setAttribute('type', 'checkbox');
     el.setAttribute('disabled', '');
+  });
+  // An image on a local drive, named by its absolute path, keeps its source for
+  // the pipeline to resolve; the URI rule would take it for a scheme. Only image
+  // files on a drive qualify (see local-image.ts), and only on <img>.
+  p.addHook('uponSanitizeAttribute', (node, data) => {
+    if (node.nodeName === 'IMG' && data.attrName === 'src' && absoluteImagePath(data.attrValue) !== null) {
+      data.forceKeepAttr = true;
+    }
   });
   purify = p;
   return p;

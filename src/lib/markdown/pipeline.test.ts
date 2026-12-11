@@ -476,13 +476,15 @@ describe('non-relative image sources never reach the resolver', () => {
     '![a](//server/x.png)',
     '![a](/\\server/share/x.png)',
     '<img src="\\/server/x.png">',
-    '![a](C:/x.png)',
-    '![a](C:\\x.png)',
-    '![a](file:///C:/x.png)',
+    // Absolute local paths reach it only for image files (see "images with an absolute local path").
+    '![a](C:/x.txt)',
+    '![a](C:\\x.html)',
+    '![a](file:///C:/x.exe)',
+    '![a](file://server/x.png)',
     '![a](asset://localhost/x.png)',
     '![a](%2F%2Fserver/x.png)',
     '![a](%5C%5Cserver%5Cx.png)',
-    '![a](%43%3A/x.png)',
+    '![a](%43%3A/x.txt)',
     '![a](%68ttp://x.y/a.png)',
     '<img src="/%09/server/x.png">',
     '<img src="//server/x.png">',
@@ -813,5 +815,59 @@ describe('mermaid', () => {
   test('the author cannot write a marker in raw HTML', async () => {
     const { doc } = await render('<pre data-mermaid class="mermaid-source">graph TD; A-->B</pre>');
     expect(doc.querySelector('[data-mermaid]')).toBeNull();
+  });
+});
+
+describe('images with an absolute local path', () => {
+  const resolveImage = (s: string) => 'asset://' + s;
+  const srcs = (doc: Document) => [...doc.querySelectorAll('img')].map((i) => i.getAttribute('src'));
+
+  test('drive paths go through the resolver, in Markdown and in HTML', async () => {
+    const { doc } = await render(
+      '![a](C:\\Users\\DK\\pic.png)\n\n![b](C:/Users/DK/b.JPG)\n\n<img src="D:\\img\\c.svg" alt="c">\n\n![d](%43%3A/d.png)',
+      { resolveImage },
+    );
+    expect(srcs(doc)).toEqual([
+      'asset://C:\\Users\\DK\\pic.png',
+      'asset://C:\\Users\\DK\\b.JPG',
+      'asset://D:\\img\\c.svg',
+      'asset://C:\\d.png',
+    ]);
+  });
+
+  test('file URLs to a local drive go through the resolver', async () => {
+    const { doc } = await render('![a](file:///C:/Users/DK/my%20pic.png)\n\n<img src="file:///D:/x/y.gif">', {
+      resolveImage,
+    });
+    expect(srcs(doc)).toEqual(['asset://C:\\Users\\DK\\my pic.png', 'asset://D:\\x\\y.gif']);
+  });
+
+  test('anything else stays blocked and never reaches the resolver', async () => {
+    const seen: string[] = [];
+    const blocked = [
+      'C:\\x\\notes.txt',
+      'file:///C:/x/a.pdf',
+      'file://server/share/a.png',
+      '\\\\server\\share\\a.png',
+      '\\\\?\\C:\\a.png',
+      'C:\\x\\a.md:hidden.png',
+      'javascript:alert(1)//a.png',
+      'vbscript:x.png',
+    ];
+    const { doc } = await render(blocked.map((s) => `<img src="${s}">`).join('\n\n'), {
+      resolveImage: (s) => (seen.push(s), s),
+    });
+    for (const img of doc.querySelectorAll('img')) expect(img.hasAttribute('src'), img.outerHTML).toBe(false);
+    expect(seen).toEqual([]);
+  });
+
+  test('without a resolver an absolute local source is removed', async () => {
+    const { doc } = await render('<img src="C:\\x\\a.png"> <img src="file:///C:/x/b.png">');
+    for (const img of doc.querySelectorAll('img')) expect(img.hasAttribute('src')).toBe(false);
+  });
+
+  test('a link to a file URL is never followable', async () => {
+    const { doc } = await render('[a](file:///C:/x/a.pdf) <a href="file:///C:/x/b.png">b</a> <a href="C:\\x\\c.png">c</a>');
+    for (const a of doc.querySelectorAll('a')) expect(a.hasAttribute('href'), a.outerHTML).toBe(false);
   });
 });

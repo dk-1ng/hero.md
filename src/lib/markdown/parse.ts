@@ -52,6 +52,11 @@ export interface ParsedMarkdown {
 export const CHUNK_CHARS = 32_000;
 
 const md = new MarkdownIt({ html: true, linkify: true });
+// markdown-it drops `file:` destinations; an image may name a local file that
+// way. The sanitizer still removes every `file:` address but those of images
+// on a local drive, which the pipeline resolves.
+const validateLink = md.validateLink.bind(md);
+md.validateLink = (url) => /^file:/i.test(url.trim()) || validateLink(url);
 md.use(footnote);
 md.use(tasklist);
 md.use(rawHtml);

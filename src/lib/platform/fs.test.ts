@@ -140,6 +140,11 @@ describe('resolvePath', () => {
   test('works with forward slashes in the document path', () => {
     expect(resolvePath('D:/notes/today.md', '../a.png')).toBe('D:\\a.png');
   });
+
+  test('an absolute path on a drive stands on its own', () => {
+    expect(resolvePath('C:\\docs\\note.md', 'D:\\img\\b.png')).toBe('D:\\img\\b.png');
+    expect(resolvePath('C:\\docs\\note.md', 'c:/x/../y/./b.png')).toBe('c:\\y\\b.png');
+  });
 });
 
 describe('baseName and parentPath', () => {
