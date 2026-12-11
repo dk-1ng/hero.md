@@ -13,11 +13,13 @@
     title: string;
     /** Shown on hover over the title: the full path of the document. */
     tooltip?: string;
+    /** Whether the sidebar is on screen. */
+    sidebarOpen?: boolean;
     onToggleSidebar?: () => void;
     menu?: Snippet;
   }
 
-  let { title, tooltip, onToggleSidebar, menu }: Props = $props();
+  let { title, tooltip, sidebarOpen = false, onToggleSidebar, menu }: Props = $props();
 
   let maximized = $state(false);
   let active = $state(typeof document === 'undefined' || document.hasFocus());
@@ -42,7 +44,10 @@
       class="title-bar-button"
       type="button"
       aria-label={t.titleBar.sidebar}
-      title={t.titleBar.sidebar}
+      aria-expanded={sidebarOpen}
+      aria-controls="sidebar"
+      title={t.titleBar.sidebarWithKey}
+      data-sidebar-toggle
       onclick={() => onToggleSidebar?.()}
     >
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

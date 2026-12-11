@@ -13,6 +13,12 @@
 
   /** Time spent moving nodes into the page before the window gets to paint. */
   const INSERT_SLICE_MS = 4;
+
+  /**
+   * A heading becomes the current one once its top is this far down the view
+   * (a share of the view's height), so that the section being read is the one marked.
+   */
+  const ACTIVE_LINE = 0.25;
 </script>
 
 <script lang="ts">
@@ -20,8 +26,9 @@
   import { classifyLink, type LinkTarget } from '../document/links';
   import { t } from '../i18n';
   import { enhance } from '../markdown/enhance';
-  import { renderDocument } from '../markdown/pipeline';
+  import { renderDocument, type Heading } from '../markdown/pipeline';
   import { createSlicer } from '../markdown/slice';
+  import { activeHeadingId } from '../sidebar/outline';
   import { theme } from '../theme/theme.svelte';
   import { captureAnchor, relocateAnchor, restoreAnchor, type ScrollAnchor } from './scroll';
 
@@ -36,9 +43,18 @@
     onLink?: (target: Exclude<LinkTarget, { kind: 'anchor' | 'blocked' }>) => void;
     /** A heading to scroll to as soon as that document is in the page. A new object asks again. */
     targetAnchor?: { path: string; id: string } | null;
+    /** Called with the document's headings each time a render is all in the page. */
+    onHeadings?: (headings: Heading[]) => void;
+    /** Called with the id of the heading the reader is in (null above the first) when it changes. */
+    onActiveHeading?: (id: string | null) => void;
   }
 
-  let { source, docPath, resolveAsset, onLink, targetAnchor = null }: Props = $props();
+  let { source, docPath, resolveAsset, onLink, targetAnchor = null, onHeadings, onActiveHeading }: Props = $props();
+
+  /** Gives the keyboard to the page, so that the keys that scroll work. */
+  export function focus(): void {
+    scroller.focus({ preventScroll: true });
+  }
 
   let scroller: HTMLElement;
   let content: HTMLElement;
@@ -140,6 +156,53 @@
     if (scrollToId(landed.id)) landed.top = scroller.scrollTop;
   }
 
+  /** The headings in the page, in document order, with their elements. */
+  let headingElements: { id: string; el: Element }[] = [];
+  /** What `onActiveHeading` was last told; undefined before the first call. */
+  let reportedHeading: string | null | undefined;
+  let activeFrame = 0;
+
+  function collectHeadings(headings: Heading[]): void {
+    const byId = new Map<string, Element>();
+    for (const el of content.querySelectorAll(':is(h1, h2, h3, h4, h5, h6)[id]')) byId.set(el.id, el);
+    headingElements = headings.flatMap(({ id }) => {
+      const el = byId.get(id);
+      return el ? [{ id, el }] : [];
+    });
+  }
+
+  function currentHeading(): string | null {
+    if (headingElements.length === 0) return null;
+    const top = scroller.scrollTop;
+    // A heading the app asked for stays current while the reader has not moved,
+    // even one too close to the end to reach the top of the view.
+    if (landed && Math.abs(top - landed.top) < 1 && headingElements.some(({ id }) => id === landed?.id)) {
+      return landed.id;
+    }
+    // At the very end, the last heading is current even if it cannot reach the line.
+    if (top > 0 && top + scroller.clientHeight >= scroller.scrollHeight - 1) return headingElements.at(-1)!.id;
+    const origin = scroller.getBoundingClientRect().top - top;
+    const tops = headingElements.map(({ id, el }) => ({ id, top: el.getBoundingClientRect().top - origin }));
+    const padding = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+    return activeHeadingId(tops, top, Math.max(padding + 8, scroller.clientHeight * ACTIVE_LINE));
+  }
+
+  function reportActive(): void {
+    if (!onActiveHeading || !complete) return;
+    const id = currentHeading();
+    if (id === reportedHeading) return;
+    reportedHeading = id;
+    onActiveHeading(id);
+  }
+
+  function scheduleActive(): void {
+    if (!onActiveHeading || activeFrame) return;
+    activeFrame = requestAnimationFrame(() => {
+      activeFrame = 0;
+      reportActive();
+    });
+  }
+
   /** Every click on a link is ours: nothing in the page may navigate the window. HTML and SVG links (diagrams) alike. */
   function linkOf(event: Event): Element | null {
     return event.target instanceof Element ? event.target.closest('a') : null;
@@ -167,8 +230,9 @@
     controller?.abort();
     const current = (controller = new AbortController());
     let body: HTMLElement;
+    let headings: Heading[];
     try {
-      ({ body } = await renderDocument(text, { parse, resolveImage: resolve, signal: current.signal }));
+      ({ body, headings } = await renderDocument(text, { parse, resolveImage: resolve, signal: current.signal }));
     } catch (error) {
       // An aborted render was replaced by a newer one; any other failure leaves
       // the page as it was.
@@ -181,14 +245,24 @@
     const anchor = sameDocument
       ? relocateAnchor(captureAnchor(scroller), content.children, body.children)
       : null;
-    if (!sameDocument) scroller.scrollTop = 0;
+    if (!sameDocument) {
+      scroller.scrollTop = 0;
+      // Another document: whatever it starts in is news, even an id the last one had.
+      reportedHeading = undefined;
+    }
     complete = false;
     if (!(await insert(body, path, anchor, render))) return;
     complete = true;
     shownText = text;
     landed = null;
     applyPending();
-    void enhance(content, { theme: theme.resolved, copyLabel: t.reader.copyCode }).then(() => holdLanding(render));
+    collectHeadings(headings);
+    onHeadings?.(headings);
+    reportActive();
+    void enhance(content, { theme: theme.resolved, copyLabel: t.reader.copyCode }).then(() => {
+      holdLanding(render);
+      if (render === latest) reportActive();
+    });
   }
 
   $effect(() => {
@@ -201,6 +275,7 @@
     untrack(() => {
       pending = asked;
       applyPending();
+      reportActive();
     });
   });
 
@@ -218,7 +293,12 @@
     content.addEventListener('click', onClick);
     content.addEventListener('auxclick', stopMiddle);
     content.addEventListener('mousedown', stopMiddle);
+    scroller.addEventListener('scroll', scheduleActive, { passive: true });
+    window.addEventListener('resize', scheduleActive);
     return () => {
+      scroller.removeEventListener('scroll', scheduleActive);
+      window.removeEventListener('resize', scheduleActive);
+      cancelAnimationFrame(activeFrame);
       content.removeEventListener('click', onClick);
       content.removeEventListener('auxclick', stopMiddle);
       content.removeEventListener('mousedown', stopMiddle);

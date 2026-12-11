@@ -14,6 +14,7 @@ const en = {
   },
   titleBar: {
     sidebar: 'Sidebar',
+    sidebarWithKey: 'Sidebar (Ctrl+Shift+L)',
     menu: 'Menu',
     minimize: 'Minimize',
     maximize: 'Maximize',
@@ -43,6 +44,24 @@ const en = {
   },
   drop: {
     hint: 'Drop to open',
+  },
+  sidebar: {
+    label: 'Sidebar',
+    tabs: 'Sidebar views',
+    files: 'Files',
+    outline: 'Outline',
+    pin: 'Pin sidebar',
+    unpin: 'Unpin sidebar',
+    resize: 'Sidebar width',
+    tree: 'Files in this folder',
+    noFolder: 'No folder open.',
+    openFolder: 'Open folder',
+    emptyFolder: 'No Markdown files in this folder.',
+    folderUnreadable: 'This folder could not be read.',
+    truncated: 'This folder is too large to show in full.',
+    headings: 'Headings',
+    noDocument: 'Open a document to see its outline.',
+    noHeadings: 'This document has no headings.',
   },
   about: {
     version: 'Version',

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import AppMenu from './lib/chrome/AppMenu.svelte';
   import EmptyState from './lib/chrome/EmptyState.svelte';
   import Notice from './lib/chrome/Notice.svelte';
@@ -8,6 +8,7 @@
   import { createDocument } from './lib/document/document.svelte';
   import { isMarkdownPath, opensDirectly, type LinkTarget } from './lib/document/links';
   import { t } from './lib/i18n';
+  import type { Heading } from './lib/markdown/pipeline';
   import { baseName, fs, isFsError, resolvePath } from './lib/platform/fs';
   import { addRecent, prefs, removeRecent, type Recent } from './lib/platform/prefs';
   import {
@@ -24,12 +25,29 @@
     setWindowDocument,
   } from './lib/platform/shell';
   import ReaderView from './lib/reader/ReaderView.svelte';
+  import Sidebar from './lib/sidebar/Sidebar.svelte';
+  import { createSidebar, type OpenOrigin } from './lib/sidebar/sidebar-state.svelte';
   import { theme, type ThemeChoice } from './lib/theme/theme.svelte';
 
   const doc = createDocument(fs, setWindowDocument);
+  const sidebar = createSidebar(prefs, fs);
+
+  let reader = $state<ReturnType<typeof ReaderView>>();
+  let sidebarView = $state<ReturnType<typeof Sidebar>>();
+
+  /** The headings of the document in the page, and the one being read. */
+  let headings = $state.raw<Heading[]>([]);
+  let activeHeading = $state<string | null>(null);
 
   /** True until the window knows whether it was opened with a document. */
   let starting = $state(true);
+
+  /**
+   * True once the preferences have been read (or could not be). Until then the
+   * window lays nothing out, so that a pinned sidebar does not push the text
+   * aside after it has been drawn.
+   */
+  let prefsRead = $state(false);
 
   /** Images are resolved against the folder of the document they appear in. */
   const resolveAsset = $derived.by(() => {
@@ -69,9 +87,53 @@
     prefs.update((current) => ({ recents: addRecent(current.recents, item) })).catch(fail('store the recent list'));
   }
 
-  async function openFile(path: string): Promise<void> {
+  async function openFile(path: string, origin: OpenOrigin = 'external'): Promise<void> {
+    if (doc.path?.toLowerCase() !== path.toLowerCase()) {
+      // The outline belongs to the document on screen; the next one brings its own.
+      headings = [];
+      activeHeading = null;
+    }
     await doc.open(path);
-    if (doc.path === path && doc.status === 'ready') remember({ path, kind: 'file' });
+    if (doc.path !== path || doc.status !== 'ready') return;
+    remember({ path, kind: 'file' });
+    sidebar.documentOpened(path, origin);
+  }
+
+  /**
+   * Runs a change to the sidebar that the user asked for. When it appears, the
+   * keyboard goes to it; when it goes away, back to the document.
+   */
+  function changeSidebar(change: () => void): void {
+    const was = sidebar.visible;
+    change();
+    if (sidebar.visible && !was) tick().then(() => sidebarView?.focus());
+    else if (!sidebar.visible && was) reader?.focus();
+  }
+
+  function openFolder(path: string): void {
+    changeSidebar(() => sidebar.openFolder(path));
+    remember({ path, kind: 'folder' });
+  }
+
+  /**
+   * A click outside an unpinned sidebar closes it. Once the click has done its
+   * own focusing, the keyboard goes to the reader if it was left nowhere (the
+   * focused element was in the sidebar, or the click landed on plain text).
+   */
+  function dismissFromOutside(): void {
+    sidebar.dismiss();
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) reader?.focus();
+    });
+  }
+
+  function openFromTree(path: string): void {
+    openFile(path, 'tree').catch(fail('open a file from the tree'));
+  }
+
+  function showHeading(id: string): void {
+    if (doc.path) anchorRequest = { path: doc.path, id };
   }
 
   function chooseFile(): void {
@@ -81,9 +143,8 @@
   }
 
   function chooseFolder(): void {
-    // The sidebar makes the folder the tree's root; for now it joins the recent list.
     pickFolder()
-      .then((path) => path && remember({ path, kind: 'folder' }))
+      .then((path) => path && openFolder(path))
       .catch(fail('open a folder'));
   }
 
@@ -103,7 +164,7 @@
       await prefs.update((current) => ({ recents: removeRecent(current.recents, item.path) }));
       say(t.notice.recentGone);
     } else if (item.kind === 'file') await openFile(item.path);
-    else remember(item);
+    else openFolder(item.path);
   }
 
   function openRecent(item: Recent): void {
@@ -147,8 +208,18 @@
   }
 
   function onKeydown(event: KeyboardEvent): void {
+    // An open dialog (About) handles its own Esc.
+    const dialogOpen = document.querySelector('dialog[open]') !== null;
+    if (event.key === 'Escape' && !event.defaultPrevented && !dialogOpen && !sidebar.pinned && sidebar.open) {
+      event.preventDefault();
+      changeSidebar(() => sidebar.dismiss());
+      return;
+    }
     if (!event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
-    if (!event.shiftKey && event.code === 'KeyO') {
+    if (event.shiftKey && event.code === 'KeyL') {
+      event.preventDefault();
+      changeSidebar(() => sidebar.toggle());
+    } else if (!event.shiftKey && event.code === 'KeyO') {
       event.preventDefault();
       chooseFile();
     } else if (event.shiftKey && event.code === 'KeyT') {
@@ -171,7 +242,10 @@
 
   onMount(() => {
     const unbind = theme.bind(prefs);
-    prefs.load().catch(fail('read the preferences'));
+    prefs
+      .load()
+      .catch(fail('read the preferences'))
+      .finally(() => (prefsRead = true));
     initialDocument()
       .then((path) => (path ? openFile(path) : undefined))
       .catch(fail('open the initial document'))
@@ -182,6 +256,7 @@
     });
     return () => {
       unbind();
+      sidebar.dispose();
       clearTimeout(flashTimer);
       unlisten.then((stop) => stop()).catch(fail('stop listening for dropped files'));
     };
@@ -191,7 +266,12 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div class="window">
-  <TitleBar {title} tooltip={doc.path ?? undefined}>
+  <TitleBar
+    {title}
+    tooltip={doc.path ?? undefined}
+    sidebarOpen={sidebar.visible}
+    onToggleSidebar={() => changeSidebar(() => sidebar.toggle())}
+  >
     {#snippet menu()}
       <AppMenu
         recents={prefs.value.recents}
@@ -211,16 +291,45 @@
   {#if dragging}
     <DropHint />
   {/if}
-  {#if doc.path}
-    <ReaderView source={doc.source} docPath={doc.path} {resolveAsset} {onLink} targetAnchor={anchorRequest} />
-  {:else if doc.status === 'empty' && !starting}
-    <EmptyState
-      recents={prefs.value.recents}
-      onOpenFile={chooseFile}
-      onOpenFolder={chooseFolder}
-      onOpenRecent={openRecent}
-    />
-  {/if}
+  <div class="body">
+    {#if prefsRead && sidebar.visible}
+      <Sidebar
+        bind:this={sidebarView}
+        {sidebar}
+        docPath={doc.path}
+        {headings}
+        {activeHeading}
+        onOpenFile={openFromTree}
+        onOpenFolder={chooseFolder}
+        onHeading={showHeading}
+        onTogglePin={() => changeSidebar(() => sidebar.togglePin())}
+        onDismiss={dismissFromOutside}
+      />
+    {/if}
+    <div class="view">
+      {#if !prefsRead}
+        <!-- Nothing yet: see prefsRead. -->
+      {:else if doc.path}
+        <ReaderView
+          bind:this={reader}
+          source={doc.source}
+          docPath={doc.path}
+          {resolveAsset}
+          {onLink}
+          targetAnchor={anchorRequest}
+          onHeadings={(list) => (headings = list)}
+          onActiveHeading={(id) => (activeHeading = id)}
+        />
+      {:else if doc.status === 'empty' && !starting}
+        <EmptyState
+          recents={prefs.value.recents}
+          onOpenFile={chooseFile}
+          onOpenFolder={chooseFolder}
+          onOpenRecent={openRecent}
+        />
+      {/if}
+    </div>
+  </div>
 </div>
 
 <style>
@@ -238,5 +347,20 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+  }
+
+  /* The sidebar and the text side by side; an unpinned sidebar lies over the text instead. */
+  .body {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .view {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
   }
 </style>

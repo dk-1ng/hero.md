@@ -223,3 +223,61 @@ describe('links', () => {
     }
   });
 });
+
+describe('outline', () => {
+  const docPath = 'C:\\docs\\outline.md';
+  const source = '# Intro\n\nfirst\n\n## Usage\n\nsecond\n\n## FAQ\n\nthird';
+
+  test('reports the headings of the document once it is in the page', async () => {
+    let reported: { level: number; text: string; id: string }[] = [];
+    mounted = mount(ReaderView, {
+      target: document.body,
+      props: { source, docPath, resolveAsset: (s: string) => s, onHeadings: (h) => (reported = h) },
+    });
+    await until(() => reported.length > 0);
+    expect(reported).toEqual([
+      { level: 1, text: 'Intro', id: 'intro' },
+      { level: 2, text: 'Usage', id: 'usage' },
+      { level: 2, text: 'FAQ', id: 'faq' },
+    ]);
+    expect(document.getElementById('usage')?.tagName).toBe('H2');
+  });
+
+  test('reports the heading the reader is in as it scrolls', async () => {
+    // jsdom has no layout: headings sit at these offsets in the scrolled content.
+    const tops: Record<string, number> = { intro: 200, usage: 600, faq: 1400 };
+    let scrolled = 0;
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect');
+    Element.prototype.getBoundingClientRect = function () {
+      return { top: this.id in tops ? tops[this.id] - scrolled : 0 } as DOMRect;
+    };
+    try {
+      let active: string | null | undefined;
+      mounted = mount(ReaderView, {
+        target: document.body,
+        props: { source, docPath, resolveAsset: (s: string) => s, onActiveHeading: (id) => (active = id) },
+      });
+      const scroller = document.querySelector<HTMLElement>('.reader')!;
+      Object.defineProperty(scroller, 'scrollTop', { get: () => scrolled, set: (v: number) => (scrolled = v) });
+      Object.defineProperty(scroller, 'scrollHeight', { value: 5000 });
+      Object.defineProperty(scroller, 'clientHeight', { value: 500 });
+      const scrollTo = async (top: number, expected: string | null) => {
+        scrolled = top;
+        scroller.dispatchEvent(new Event('scroll'));
+        await until(() => active === expected);
+      };
+
+      await until(() => active !== undefined);
+      expect(active).toBeNull();
+      await scrollTo(650, 'usage');
+      await scrollTo(1300, 'faq');
+      await scrollTo(1000, 'usage');
+      // At the very end the last heading is the current one, even below the line.
+      tops.faq = 4700;
+      await scrollTo(4500, 'faq');
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'getBoundingClientRect', original);
+      else delete (Element.prototype as Partial<Element>).getBoundingClientRect;
+    }
+  });
+});

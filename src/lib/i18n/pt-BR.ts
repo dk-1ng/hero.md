@@ -16,6 +16,7 @@ const ptBR: Messages = {
   },
   titleBar: {
     sidebar: 'Barra lateral',
+    sidebarWithKey: 'Barra lateral (Ctrl+Shift+L)',
     menu: 'Menu',
     minimize: 'Minimizar',
     maximize: 'Maximizar',
@@ -45,6 +46,24 @@ const ptBR: Messages = {
   },
   drop: {
     hint: 'Solte para abrir',
+  },
+  sidebar: {
+    label: 'Barra lateral',
+    tabs: 'Vistas da barra lateral',
+    files: 'Arquivos',
+    outline: 'Sumário',
+    pin: 'Fixar barra lateral',
+    unpin: 'Desafixar barra lateral',
+    resize: 'Largura da barra lateral',
+    tree: 'Arquivos desta pasta',
+    noFolder: 'Nenhuma pasta aberta.',
+    openFolder: 'Abrir pasta',
+    emptyFolder: 'Nenhum arquivo Markdown nesta pasta.',
+    folderUnreadable: 'Não foi possível ler esta pasta.',
+    truncated: 'Esta pasta é grande demais para ser mostrada inteira.',
+    headings: 'Títulos',
+    noDocument: 'Abra um documento para ver o sumário.',
+    noHeadings: 'Este documento não tem títulos.',
   },
   about: {
     version: 'Versão',
