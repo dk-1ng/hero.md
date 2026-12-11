@@ -2,6 +2,7 @@ mod editor;
 mod error;
 mod files;
 mod launch;
+mod timing;
 mod tree;
 mod watch;
 mod windows;
@@ -10,6 +11,7 @@ use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
 pub fn run() {
+    let timing = timing::Timing::from_env();
     tauri::Builder::default()
         // Registered first: a second launch must be handed over before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -31,6 +33,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(timing)
         .manage(watch::Watchers::default())
         .manage(windows::Documents::default())
         .setup(|app| {
@@ -65,7 +68,8 @@ pub fn run() {
             watch::watch_tree,
             windows::initial_document,
             windows::set_window_document,
-            windows::open_window
+            windows::open_window,
+            timing::report_first_content
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

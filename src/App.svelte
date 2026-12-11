@@ -22,6 +22,7 @@
     pickEditor,
     pickFile,
     pickFolder,
+    reportFirstContent,
     revealInFolder,
     setWindowDocument,
   } from './lib/platform/shell';
@@ -82,6 +83,19 @@
   let dragging = $state(false);
 
   const title = $derived(doc.path ? baseName(doc.path) : t.app.name);
+
+  /** Reported once: the shell measures startup from its own clock to this. */
+  let firstContentReported = false;
+  let frame: number | undefined;
+
+  /** Called when a rendered document is in the page; reports after the next two frames, when it is painted. */
+  function markFirstContent(): void {
+    if (firstContentReported) return;
+    firstContentReported = true;
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => reportFirstContent().catch(fail('report the first content')));
+    });
+  }
 
   const fail = (what: string) => (error: unknown) => console.error(`hero.md: could not ${what}`, error);
 
@@ -341,6 +355,7 @@
       unbind();
       window.removeEventListener('wheel', onWheel);
       sidebar.dispose();
+      if (frame !== undefined) cancelAnimationFrame(frame);
       clearTimeout(flashTimer);
       unlisten.then((stop) => stop()).catch(fail('stop listening for dropped files'));
     };
@@ -401,7 +416,10 @@
           {resolveAsset}
           {onLink}
           targetAnchor={anchorRequest}
-          onHeadings={(list) => (headings = list)}
+          onHeadings={(list) => {
+            headings = list;
+            markFirstContent();
+          }}
           onActiveHeading={(id) => (activeHeading = id)}
           zoom={prefs.value.zoom}
         />

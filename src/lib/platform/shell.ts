@@ -82,6 +82,15 @@ export async function openInEditor(editorPath: string, filePath: string): Promis
   await invoke('open_in_editor', { editorPath, filePath });
 }
 
+/**
+ * Tells the shell that the first content is painted, so that it can measure
+ * startup. The shell marks the window when timing is on; otherwise nothing is sent.
+ */
+export async function reportFirstContent(): Promise<void> {
+  if ((globalThis as { __HEROMD_TIMING__?: boolean }).__HEROMD_TIMING__ !== true) return;
+  await invoke('report_first_content');
+}
+
 /** The app's version, as the shell was built with it. */
 export function appVersion(): Promise<string> {
   return getVersion();

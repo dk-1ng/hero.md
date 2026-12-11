@@ -13,6 +13,7 @@ import {
   pickEditor,
   pickFile,
   pickFolder,
+  reportFirstContent,
   revealInFolder,
   setWindowDocument,
 } from './shell';
@@ -183,4 +184,19 @@ test('setWindowDocument sends the path, or null', async () => {
     { cmd: 'set_window_document', args: { path: 'C:\\a.md' } },
     { cmd: 'set_window_document', args: { path: null } },
   ]);
+});
+
+afterEach(() => delete (globalThis as { __HEROMD_TIMING__?: boolean }).__HEROMD_TIMING__);
+
+test('reportFirstContent tells the shell that content is on screen when timing is on', async () => {
+  (globalThis as { __HEROMD_TIMING__?: boolean }).__HEROMD_TIMING__ = true;
+  const calls = record();
+  await reportFirstContent();
+  expect(calls.map((c) => c.cmd)).toEqual(['report_first_content']);
+});
+
+test('reportFirstContent makes no call to the shell when timing is off', async () => {
+  const calls = record();
+  await reportFirstContent();
+  expect(calls).toEqual([]);
 });

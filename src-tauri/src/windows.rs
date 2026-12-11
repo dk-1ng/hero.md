@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindowBuilder, Wi
 use tauri_plugin_store::StoreExt;
 
 use crate::error::AppError;
+use crate::timing;
 
 const DEFAULT_SIZE: (f64, f64) = (960.0, 720.0);
 const MIN_SIZE: (f64, f64) = (480.0, 360.0);
@@ -255,7 +256,11 @@ fn create(app: &AppHandle, label: &str) -> Result<(), AppError> {
     let dark = choice.is_dark(system_prefers_dark());
     // The ground is set at creation: restoring a maximized window shows it
     // while it is still being built, and it must not be white then.
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()));
+    if let Some(script) = timing::window_script(app.state::<timing::Timing>().is_on()) {
+        builder = builder.initialization_script(script);
+    }
+    let window = builder
         .title("hero.md")
         .decorations(false)
         .visible(false)

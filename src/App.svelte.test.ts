@@ -19,6 +19,8 @@ const world = vi.hoisted(() => ({
   pickedFolder: null as string | null,
   /** Every name the window was given, in order. */
   titles: [] as string[],
+  /** How many times the window reported its first content. */
+  firstContent: 0,
   pickedEditor: null as string | null,
   pickerCalls: 0,
   editorCalls: [] as [string, string][],
@@ -31,6 +33,7 @@ const world = vi.hoisted(() => ({
 vi.mock('./lib/platform/shell', () => ({
   initialDocument: async () => world.initial,
   setWindowDocument: async () => {},
+  reportFirstContent: async () => void world.firstContent++,
   pickFile: async () => world.picked,
   pickFolder: async () => world.pickedFolder,
   pickEditor: async () => {
@@ -129,6 +132,7 @@ beforeEach(async () => {
   world.picked = null;
   world.pickedFolder = null;
   world.titles = [];
+  world.firstContent = 0;
   world.pickedEditor = null;
   world.pickerCalls = 0;
   world.editorCalls = [];
@@ -302,6 +306,34 @@ async function openDocument(source = '# A\n\nOlá mundo, olá!') {
 }
 
 const ctrl = (key: string, code = `Key${key.toUpperCase()}`) => ({ key, code, ctrlKey: true });
+
+describe('startup timing', () => {
+  test('the first rendered document is reported once, after it is painted', async () => {
+    world.files.set('C:\\d\\a.md', '# A');
+    world.files.set('C:\\d\\b.md', '# B');
+    world.initial = 'C:\\d\\a.md';
+    world.picked = 'C:\\d\\b.md';
+    // jsdom paints no frames of its own: frames are queued here and run by the test.
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const paint = () => {
+      while (frames.length > 0) frames.shift()!();
+    };
+    const app = await start();
+    // Rendered, but not painted yet: nothing is reported.
+    await until(() => frames.length > 0);
+    expect(world.firstContent).toBe(0);
+    paint();
+    paint();
+    expect(world.firstContent).toBe(1);
+    app.key({ key: 'o', code: 'KeyO', ctrlKey: true }, document.body);
+    await until(() => world.titles.at(-1) === 'b.md - hero.md');
+    await until(() => (document.querySelector('.reader h1')?.textContent ?? '').includes('B'));
+    paint();
+    expect(world.firstContent).toBe(1);
+  });
+});
 
 describe('the window title', () => {
   test('is the document name, kept as written even with dollar signs in it', async () => {

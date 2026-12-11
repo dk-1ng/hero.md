@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="#26324a"/>
+  <!-- the letter h: two stems of equal weight joined by an arch -->
+  <path d="M296 224h104v232c36-44 86-68 144-68 104 0 164 66 164 176v280H604V584c0-52-26-86-76-86-72 0-128 38-128 98v248H296z" fill="#f4f1ea"/>
+  <!-- the dot of ".md" -->
+  <circle cx="784" cy="788" r="56" fill="#e8a33d"/>
+</svg>
