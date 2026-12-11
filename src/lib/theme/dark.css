@@ -12,5 +12,8 @@
   --accent: #7cb0ee;
   --control: #7d8188;
   --selection: #2c4466;
+  --find-match: #5a4d1c;
+  --find-current: #85600c;
+  --find-ink: #f4f1e6;
   --shadow: rgb(0 0 0 / 0.55);
 }

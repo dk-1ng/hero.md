@@ -22,7 +22,7 @@ export interface TreeNode {
 
 /** What the shell's commands reject with. */
 export interface FsError {
-  kind: 'notFound' | 'io' | 'tooLarge';
+  kind: 'notFound' | 'io' | 'tooLarge' | 'documentNotFound';
   message: string;
 }
 

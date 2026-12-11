@@ -19,6 +19,8 @@
   font-size: var(--text-size);
   line-height: var(--text-leading);
   overflow-wrap: break-word;
+  /* Set by the reading view from the zoom preference; the interface around the text is not scaled. */
+  zoom: var(--zoom, 1);
   font-kerning: normal;
   text-rendering: optimizeLegibility;
 }
@@ -483,4 +485,16 @@
 .md-content .mermaid-diagram svg {
   max-width: 100%;
   height: auto;
+}
+
+/* Matches of a find (CSS Custom Highlight API; see reader/find.ts). */
+
+.md-content::highlight(find-match) {
+  background-color: var(--find-match);
+  color: var(--find-ink);
+}
+
+.md-content::highlight(find-current) {
+  background-color: var(--find-current);
+  color: var(--find-ink);
 }

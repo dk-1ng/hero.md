@@ -98,10 +98,7 @@ fn mark_markdown(dirs: &mut [RawDir], mut index: usize) {
 fn scan(root: &Path, limits: &Limits) -> Result<(Vec<RawDir>, bool), AppError> {
     let meta = fs::metadata(root).map_err(|e| AppError::from_io(&e, root))?;
     if !meta.is_dir() {
-        return Err(AppError::Io(format!(
-            "{}: not a directory",
-            root.display()
-        )));
+        return Err(AppError::Io(format!("{}: not a directory", root.display())));
     }
     let root_name = root
         .file_name()
@@ -240,7 +237,11 @@ pub fn build_tree(root: &Path, limits: &Limits) -> Result<TreeNode, AppError> {
             picked.push(Picked {
                 name: name.clone(),
                 path: dir.path.join(name),
-                kind: if is_dir { NodeKind::Dir } else { NodeKind::File },
+                kind: if is_dir {
+                    NodeKind::Dir
+                } else {
+                    NodeKind::File
+                },
                 children: Vec::new(),
                 truncated: false,
             });

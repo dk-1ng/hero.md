@@ -14,6 +14,8 @@
  *   --accent      links, focus, checked boxes, active states
  *   --control     edge of small controls (checkboxes); at least 3:1 on --bg
  *   --selection   selected text
+ *   --find-match  background of the matches of a find; --find-current the one in focus;
+ *                 --find-ink the text on both (at least 4.5:1)
  *   --shadow      shadow of what lies over the text (an unpinned sidebar)
  */
 

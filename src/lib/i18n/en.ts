@@ -5,12 +5,22 @@ const en = {
   reader: {
     copyCode: 'Copy code',
   },
+  find: {
+    label: 'Find in document',
+    placeholder: 'Find',
+    count: '{current} of {total}',
+    none: 'No results',
+    previous: 'Previous match',
+    next: 'Next match',
+    close: 'Close find',
+  },
   notice: {
     missing: 'This file was moved or deleted. You are reading the last version opened.',
     notFound: 'This file could not be found. It may have been moved or deleted.',
     unreadable: 'This file could not be read.',
     recentGone: 'That file or folder no longer exists. It was removed from the recent list.',
     linkTargetFailed: 'The link could not be opened.',
+    editorFailed: 'The file could not be opened in the external editor.',
   },
   titleBar: {
     sidebar: 'Sidebar',

@@ -1,3 +1,4 @@
+mod editor;
 mod error;
 mod files;
 mod launch;
@@ -57,6 +58,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            editor::open_in_editor,
             files::read_document,
             tree::list_tree,
             watch::watch_document,
@@ -155,7 +157,15 @@ mod capability_tests {
         for name in ["a.pdf", "b.CSV", "c.Mp4", "d.png", "with space.txt"] {
             assert!(scope.is_allowed(make(name)), "{name} should be allowed");
         }
-        for name in ["a.exe", "b.html", "c.svg", "d.lnk", "e.bat", "f.pdf.exe", "g"] {
+        for name in [
+            "a.exe",
+            "b.html",
+            "c.svg",
+            "d.lnk",
+            "e.bat",
+            "f.pdf.exe",
+            "g",
+        ] {
             assert!(!scope.is_allowed(make(name)), "{name} should be refused");
         }
         // A file in a subfolder is covered too.

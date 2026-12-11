@@ -16,6 +16,7 @@
     initialDocument,
     onFileDrop,
     openExternal,
+    openInEditor,
     openPathDefault,
     openWindow,
     pickEditor,
@@ -24,6 +25,7 @@
     revealInFolder,
     setWindowDocument,
   } from './lib/platform/shell';
+  import { nextZoom } from './lib/reader/zoom';
   import ReaderView from './lib/reader/ReaderView.svelte';
   import Sidebar from './lib/sidebar/Sidebar.svelte';
   import { createSidebar, type OpenOrigin } from './lib/sidebar/sidebar-state.svelte';
@@ -203,6 +205,57 @@
       .catch(fail('choose the editor'));
   }
 
+  /**
+   * Opens the document in the chosen editor. With none chosen yet, asks for
+   * one first. A saved editor that is gone is forgotten and asked for again.
+   */
+  async function openWithEditor(retry = true): Promise<void> {
+    const path = doc.path;
+    if (!path) return;
+    // The saved editor is known only once the preferences are read.
+    if (!prefs.loaded) await prefs.load();
+    let editor = prefs.value.editorPath;
+    if (!editor) {
+      editor = await pickEditor();
+      if (!editor) return;
+      await prefs.update({ editorPath: editor });
+    }
+    try {
+      await openInEditor(editor, path);
+    } catch (error) {
+      // The shell reports a missing document under its own kind, so `notFound` is the editor.
+      if (!(isFsError(error) && error.kind === 'notFound')) throw error;
+      await prefs.update({ editorPath: null });
+      if (retry) await openWithEditor(false);
+    }
+  }
+
+  function startEditor(): void {
+    openWithEditor().catch((error) => {
+      fail('open the external editor')(error);
+      say(t.notice.editorFailed);
+    });
+  }
+
+  function setZoom(direction: 1 | -1 | 0): void {
+    prefs.update((current) => ({ zoom: nextZoom(current.zoom, direction) })).catch(fail('store the zoom'));
+  }
+
+  /** The wheel's own step: a mouse notch is 100. */
+  const WHEEL_NOTCH = 100;
+  let wheelSteps = 0;
+
+  /** Ctrl and the wheel zoom the text; a trackpad's many small steps add up to one. */
+  function onWheel(event: WheelEvent): void {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    wheelSteps += event.deltaY;
+    const notches = Math.trunc(wheelSteps / WHEEL_NOTCH);
+    if (notches === 0) return;
+    wheelSteps -= notches * WHEEL_NOTCH;
+    for (let i = 0; i < Math.abs(notches); i++) setZoom(notches < 0 ? 1 : -1);
+  }
+
   function setTheme(choice: ThemeChoice): void {
     theme.set(choice);
   }
@@ -210,13 +263,41 @@
   function onKeydown(event: KeyboardEvent): void {
     // An open dialog (About) handles its own Esc.
     const dialogOpen = document.querySelector('dialog[open]') !== null;
+    // Esc belongs to the find bar first, wherever the keyboard is.
+    if (event.key === 'Escape' && !event.defaultPrevented && !dialogOpen && reader?.findOpen()) {
+      event.preventDefault();
+      reader.closeFind();
+      return;
+    }
     if (event.key === 'Escape' && !event.defaultPrevented && !dialogOpen && !sidebar.pinned && sidebar.open) {
       event.preventDefault();
       changeSidebar(() => sidebar.dismiss());
       return;
     }
-    if (!event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
-    if (event.shiftKey && event.code === 'KeyL') {
+    if (!event.ctrlKey || event.altKey || event.metaKey) return;
+    // Held keys keep zooming.
+    const zoomKey =
+      event.key === '+' || event.key === '=' || event.code === 'NumpadAdd'
+        ? 1
+        : event.key === '-' || event.code === 'NumpadSubtract'
+          ? -1
+          : event.key === '0' || event.code === 'Numpad0'
+            ? 0
+            : null;
+    if (zoomKey !== null) {
+      event.preventDefault();
+      setZoom(zoomKey);
+      return;
+    }
+    if (event.repeat) return;
+    if (!event.shiftKey && event.code === 'KeyF') {
+      if (!doc.path) return;
+      event.preventDefault();
+      reader?.openFind();
+    } else if (!event.shiftKey && event.code === 'KeyE') {
+      event.preventDefault();
+      startEditor();
+    } else if (event.shiftKey && event.code === 'KeyL') {
       event.preventDefault();
       changeSidebar(() => sidebar.toggle());
     } else if (!event.shiftKey && event.code === 'KeyO') {
@@ -242,6 +323,8 @@
 
   onMount(() => {
     const unbind = theme.bind(prefs);
+    // Not passive: a page-level wheel listener is by default, and could not stop the browser's own zoom.
+    window.addEventListener('wheel', onWheel, { passive: false });
     prefs
       .load()
       .catch(fail('read the preferences'))
@@ -256,6 +339,7 @@
     });
     return () => {
       unbind();
+      window.removeEventListener('wheel', onWheel);
       sidebar.dispose();
       clearTimeout(flashTimer);
       unlisten.then((stop) => stop()).catch(fail('stop listening for dropped files'));
@@ -319,6 +403,7 @@
           targetAnchor={anchorRequest}
           onHeadings={(list) => (headings = list)}
           onActiveHeading={(id) => (activeHeading = id)}
+          zoom={prefs.value.zoom}
         />
       {:else if doc.status === 'empty' && !starting}
         <EmptyState

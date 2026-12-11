@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use tauri::window::Color;
 use tauri::webview::NewWindowResponse;
+use tauri::window::Color;
 use tauri::{AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindowBuilder, Window};
 use tauri_plugin_store::StoreExt;
 
@@ -187,7 +187,10 @@ impl ThemeChoice {
 }
 
 fn stored_theme(app: &AppHandle) -> ThemeChoice {
-    let stored = app.store(PREFS_FILE).ok().and_then(|store| store.get("theme"));
+    let stored = app
+        .store(PREFS_FILE)
+        .ok()
+        .and_then(|store| store.get("theme"));
     ThemeChoice::from_stored(stored.as_ref().and_then(|value| value.as_str()))
 }
 
@@ -368,7 +371,10 @@ mod tests {
     fn stored_theme_is_read_strictly() {
         assert_eq!(ThemeChoice::from_stored(Some("dark")), ThemeChoice::Dark);
         assert_eq!(ThemeChoice::from_stored(Some("light")), ThemeChoice::Light);
-        assert_eq!(ThemeChoice::from_stored(Some("system")), ThemeChoice::System);
+        assert_eq!(
+            ThemeChoice::from_stored(Some("system")),
+            ThemeChoice::System
+        );
         assert_eq!(ThemeChoice::from_stored(Some("azul")), ThemeChoice::System);
         assert_eq!(ThemeChoice::from_stored(Some("Dark")), ThemeChoice::System);
         assert_eq!(ThemeChoice::from_stored(None), ThemeChoice::System);
@@ -398,7 +404,10 @@ mod tests {
             (ThemeChoice::Dark, "dark"),
         ] {
             let script = startup_script(choice);
-            assert!(script.contains(&format!("var choice = \"{name}\";")), "{script}");
+            assert!(
+                script.contains(&format!("var choice = \"{name}\";")),
+                "{script}"
+            );
             assert!(script.contains("__HERO_MD_THEME__ = choice"), "{script}");
             assert!(script.contains("dataset.theme"), "{script}");
         }

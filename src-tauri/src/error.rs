@@ -13,6 +13,8 @@ pub enum AppError {
     NotFound(String),
     Io(String),
     TooLarge(String),
+    /// The document to open in the editor is gone; `NotFound` there means the editor is.
+    DocumentNotFound(String),
 }
 
 impl AppError {
@@ -29,7 +31,10 @@ impl AppError {
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AppError::NotFound(m) | AppError::Io(m) | AppError::TooLarge(m) => f.write_str(m),
+            AppError::NotFound(m)
+            | AppError::Io(m)
+            | AppError::TooLarge(m)
+            | AppError::DocumentNotFound(m) => f.write_str(m),
         }
     }
 }
@@ -53,6 +58,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(AppError::TooLarge("z".into())).unwrap(),
             serde_json::json!({"kind": "tooLarge", "message": "z"})
+        );
+        assert_eq!(
+            serde_json::to_value(AppError::DocumentNotFound("d".into())).unwrap(),
+            serde_json::json!({"kind": "documentNotFound", "message": "d"})
         );
     }
 }

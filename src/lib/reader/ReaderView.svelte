@@ -22,7 +22,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { classifyLink, type LinkTarget } from '../document/links';
   import { t } from '../i18n';
   import { enhance } from '../markdown/enhance';
@@ -30,6 +30,8 @@
   import { createSlicer } from '../markdown/slice';
   import { activeHeadingId } from '../sidebar/outline';
   import { theme } from '../theme/theme.svelte';
+  import FindBar from './FindBar.svelte';
+  import { clearMatches, findRanges, nextIndex, paintMatches } from './find';
   import { captureAnchor, relocateAnchor, restoreAnchor, type ScrollAnchor } from './scroll';
 
   interface Props {
@@ -47,13 +49,104 @@
     onHeadings?: (headings: Heading[]) => void;
     /** Called with the id of the heading the reader is in (null above the first) when it changes. */
     onActiveHeading?: (id: string | null) => void;
+    /** Scale of the text (1 is the normal size); the interface around it does not change. */
+    zoom?: number;
   }
 
-  let { source, docPath, resolveAsset, onLink, targetAnchor = null, onHeadings, onActiveHeading }: Props = $props();
+  let { source, docPath, resolveAsset, onLink, targetAnchor = null, onHeadings, onActiveHeading, zoom = 1 }: Props = $props();
 
   /** Gives the keyboard to the page, so that the keys that scroll work. */
   export function focus(): void {
     scroller.focus({ preventScroll: true });
+  }
+
+  /** Whether the find bar is open. */
+  export function findOpen(): boolean {
+    return finding;
+  }
+
+  /** Opens the find bar (or moves the caret back into it) and starts with what is selected in the page. */
+  export function openFind(): void {
+    const selected = window.getSelection()?.toString().trim() ?? '';
+    if (selected !== '' && !selected.includes('\n') && selected.length <= 100 && content.contains(window.getSelection()?.anchorNode ?? null)) {
+      query = selected;
+      runFind(true);
+    }
+    finding = true;
+    tick().then(() => findBar?.focus());
+  }
+
+  export function closeFind(): void {
+    if (!finding) return;
+    finding = false;
+    clearTimeout(queryTimer);
+    queryTimer = undefined;
+    query = '';
+    matches = [];
+    currentMatch = -1;
+    clearMatches();
+    scroller.focus({ preventScroll: true });
+  }
+
+  let finding = $state(false);
+  let query = $state('');
+  let matches = $state.raw<Range[]>([]);
+  let currentMatch = $state(-1);
+  let findBar = $state<ReturnType<typeof FindBar>>();
+
+  /**
+   * Looks for the query again in the page as it is now. A new query starts at
+   * the first match; a reload keeps the match the reader was on.
+   */
+  function runFind(fresh: boolean): void {
+    if (!finding && !fresh) return;
+    matches = findRanges(content, query);
+    currentMatch = matches.length === 0 ? -1 : fresh ? 0 : Math.min(Math.max(currentMatch, 0), matches.length - 1);
+    paintMatches(matches, currentMatch);
+    if (fresh) revealCurrent();
+  }
+
+  /** Brings the current match into view when it is not. */
+  function revealCurrent(): void {
+    const range = matches[currentMatch];
+    if (!range) return;
+    const box = range.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    const margin = 48;
+    if (box.height > 0) {
+      if (box.top < view.top + margin || box.bottom > view.bottom - margin) {
+        // The match itself goes to the middle, even in a block taller than the view.
+        scroller.scrollTop += box.top + box.height / 2 - (view.top + view.height / 2);
+      }
+    } else {
+      // A block skipped by content-visibility has no box yet: its element does.
+      (range.startContainer.parentElement ?? content).scrollIntoView({ block: 'center' });
+    }
+  }
+
+  function stepFind(direction: 1 | -1): void {
+    flushQuery();
+    currentMatch = nextIndex(currentMatch, matches.length, direction);
+    paintMatches(matches, currentMatch);
+    revealCurrent();
+  }
+
+  /** Typing waits a moment before searching: a large document takes a while to go through. */
+  const TYPING_PAUSE_MS = 120;
+  let queryTimer = $state<ReturnType<typeof setTimeout>>();
+
+  function changeQuery(next: string): void {
+    query = next;
+    clearTimeout(queryTimer);
+    queryTimer = setTimeout(flushQuery, TYPING_PAUSE_MS);
+  }
+
+  /** Searches now, if the reader has typed something not searched yet. */
+  function flushQuery(): void {
+    if (queryTimer === undefined) return;
+    clearTimeout(queryTimer);
+    queryTimer = undefined;
+    runFind(true);
   }
 
   let scroller: HTMLElement;
@@ -259,9 +352,14 @@
     collectHeadings(headings);
     onHeadings?.(headings);
     reportActive();
+    runFind(false);
     void enhance(content, { theme: theme.resolved, copyLabel: t.reader.copyCode }).then(() => {
       holdLanding(render);
-      if (render === latest) reportActive();
+      if (render === latest) {
+        reportActive();
+        // Highlighted code and diagrams replace nodes: the matches are looked up again.
+        runFind(false);
+      }
     });
   }
 
@@ -279,11 +377,25 @@
     });
   });
 
+  // A new zoom keeps the block being read where it was, instead of the same pixel offset.
+  let appliedZoom = untrack(() => zoom);
+  $effect.pre(() => {
+    const next = zoom;
+    untrack(() => {
+      if (next === appliedZoom || !scroller) return;
+      const anchor = captureAnchor(scroller);
+      const ratio = next / appliedZoom;
+      appliedZoom = next;
+      if (!anchor) return;
+      void tick().then(() => restoreAnchor(scroller, { index: anchor.index, offset: anchor.offset * ratio }));
+    });
+  });
+
   // Diagrams are drawn in the colors of the theme: draw them again when it changes.
   $effect(() => {
     const active = theme.resolved;
     untrack(() => {
-      if (complete) void enhance(content, { theme: active, copyLabel: t.reader.copyCode });
+      if (complete) void enhance(content, { theme: active, copyLabel: t.reader.copyCode }).then(() => runFind(false));
     });
   });
 
@@ -302,6 +414,7 @@
       content.removeEventListener('click', onClick);
       content.removeEventListener('auxclick', stopMiddle);
       content.removeEventListener('mousedown', stopMiddle);
+      clearTimeout(queryTimer);
       // Work still under way must not touch elements that are gone.
       latest++;
       controller?.abort();
@@ -309,11 +422,34 @@
   });
 </script>
 
-<main class="reader" bind:this={scroller} tabindex="-1">
-  <article class="md-content" bind:this={content}></article>
-</main>
+<div class="frame">
+  {#if finding}
+    <FindBar
+      bind:this={findBar}
+      {query}
+      current={currentMatch}
+      total={matches.length}
+      pending={queryTimer !== undefined}
+      onQuery={changeQuery}
+      onStep={stepFind}
+      onClose={closeFind}
+    />
+  {/if}
+  <main class="reader" bind:this={scroller} tabindex="-1">
+    <article class="md-content" style:--zoom={zoom === 1 ? null : String(zoom)} bind:this={content}></article>
+  </main>
+</div>
 
 <style>
+  /* The find bar lies over the reading area and does not scroll with the text. */
+  .frame {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
   .reader {
     flex: 1;
     min-height: 0;

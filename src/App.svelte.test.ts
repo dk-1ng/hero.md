@@ -16,6 +16,11 @@ const world = vi.hoisted(() => ({
   prefsGate: Promise.resolve() as Promise<void>,
   initial: null as string | null,
   picked: null as string | null,
+  pickedEditor: null as string | null,
+  pickerCalls: 0,
+  editorCalls: [] as [string, string][],
+  /** What opening in the editor fails with, once per entry. */
+  editorErrors: [] as unknown[],
   /** A new store for every test: mocked modules outlive `vi.resetModules`. */
   prefs: null as PrefsStore | null,
 }));
@@ -25,12 +30,18 @@ vi.mock('./lib/platform/shell', () => ({
   setWindowDocument: async () => {},
   pickFile: async () => world.picked,
   pickFolder: async () => null,
-  pickEditor: async () => null,
+  pickEditor: async () => {
+    world.pickerCalls++;
+    return world.pickedEditor;
+  },
   openExternal: async () => {},
   openPathDefault: async () => {},
   revealInFolder: async () => {},
   openWindow: async () => {},
-  openInEditor: async () => {},
+  openInEditor: async (editor: string, file: string) => {
+    world.editorCalls.push([editor, file]);
+    if (world.editorErrors.length > 0) throw world.editorErrors.shift();
+  },
   onFileDrop: async () => () => {},
   appVersion: async () => '0.0.0',
   appWindow: {
@@ -98,14 +109,16 @@ async function until(condition: () => boolean, limit = 4_000): Promise<void> {
 let stop: (() => void) | null = null;
 
 beforeEach(async () => {
-  const { createPrefs } = await vi.importActual<typeof import('./lib/platform/prefs')>('./lib/platform/prefs');
-  world.prefs = createPrefs(() => backend);
   world.files.clear();
   world.gates.clear();
   world.stored = {};
   world.prefsGate = Promise.resolve();
   world.initial = null;
   world.picked = null;
+  world.pickedEditor = null;
+  world.pickerCalls = 0;
+  world.editorCalls = [];
+  world.editorErrors = [];
   // Transitions run at once.
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query.includes('reduce'),
@@ -124,6 +137,9 @@ afterEach(() => {
 
 async function start() {
   vi.resetModules();
+  // Made after the reset, so that the store and the window share one copy of Svelte's reactivity.
+  const { createPrefs } = await vi.importActual<typeof import('./lib/platform/prefs')>('./lib/platform/prefs');
+  world.prefs = createPrefs(() => backend);
   const svelte = await import('svelte');
   const { default: App } = await import('./App.svelte');
   const target = document.createElement('div');
@@ -225,5 +241,206 @@ describe('the sidebar in the window', () => {
     expect(shown).toEqual([]);
     release();
     await until(() => outline().join() === 'Other');
+  });
+});
+
+const findInput = () => document.querySelector<HTMLInputElement>('[role=search] input');
+const zoomOf = () => content()!.style.getPropertyValue('--zoom');
+const content = () => document.querySelector<HTMLElement>('.md-content');
+
+async function openDocument(source = '# A\n\nOlá mundo, olá!') {
+  world.files.set('C:\\d\\a.md', source);
+  world.initial = 'C:\\d\\a.md';
+  const app = await start();
+  await until(() => (content()?.childElementCount ?? 0) > 0);
+  return app;
+}
+
+const ctrl = (key: string, code = `Key${key.toUpperCase()}`) => ({ key, code, ctrlKey: true });
+
+describe('find in the window', () => {
+  // jsdom has no layout: a match has no box, so it is scrolled to through its element.
+  beforeEach(() => {
+    Range.prototype.getBoundingClientRect = () => new DOMRect();
+    Element.prototype.scrollIntoView = () => {};
+  });
+
+  test('Ctrl+F opens the find bar with the keyboard in it, and typing counts the matches', async () => {
+    const app = await openDocument();
+    app.key(ctrl('f'));
+    await until(() => findInput() !== null && document.activeElement === findInput());
+    const input = findInput()!;
+    input.value = 'ola';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await until(() => document.querySelector('[role=search] [role=status]')?.textContent === '1 of 2');
+  });
+
+  test('Esc closes the find bar first and leaves the sidebar alone', async () => {
+    const app = await openDocument();
+    app.toggle();
+    await until(() => sidebar() !== null);
+    app.key(ctrl('f'));
+    await until(() => document.activeElement === findInput());
+    app.escape();
+    expect(findInput()).toBeNull();
+    expect(sidebar()).not.toBeNull();
+    // The next Esc is the sidebar's.
+    app.escape();
+    await until(() => sidebar() === null);
+  });
+
+  test('a reload runs the search again', async () => {
+    const app = await openDocument();
+    app.key(ctrl('f'));
+    await until(() => document.activeElement === findInput());
+    findInput()!.value = 'olá';
+    findInput()!.dispatchEvent(new Event('input', { bubbles: true }));
+    const status = () => document.querySelector('[role=search] [role=status]')?.textContent;
+    await until(() => status() === '1 of 2');
+    world.files.set('C:\\d\\a.md', '# A\n\nolá olá olá');
+    // The document module watches the disk; the mocked watcher is silent, so reopen it.
+    world.picked = 'C:\\d\\a.md';
+    app.key(ctrl('o'), document.body);
+    await until(() => status() === '1 of 3');
+  });
+});
+
+describe('find stepping', () => {
+  beforeEach(() => {
+    Range.prototype.getBoundingClientRect = () => new DOMRect();
+    Element.prototype.scrollIntoView = () => {};
+  });
+
+  test('Enter and Shift+Enter move through the matches and round the ends', async () => {
+    const app = await openDocument('olá olá olá');
+    app.key(ctrl('f'));
+    await until(() => document.activeElement === findInput());
+    findInput()!.value = 'ola';
+    findInput()!.dispatchEvent(new Event('input', { bubbles: true }));
+    const status = () => document.querySelector('[role=search] [role=status]')?.textContent;
+    await until(() => status() === '1 of 3');
+    app.key({ key: 'Enter', code: 'Enter' });
+    expect(status()).toBe('2 of 3');
+    app.key({ key: 'Enter', code: 'Enter', shiftKey: true });
+    app.key({ key: 'Enter', code: 'Enter', shiftKey: true });
+    expect(status()).toBe('3 of 3');
+    app.key({ key: 'Enter', code: 'Enter' });
+    expect(status()).toBe('1 of 3');
+  });
+
+  test('a match is brought to the middle of the view by its own box', async () => {
+    const app = await openDocument('olá');
+    const scroller = reader()!;
+    let top = 0;
+    Object.defineProperty(scroller, 'scrollTop', { get: () => top, set: (v: number) => (top = v) });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500);
+    Range.prototype.getBoundingClientRect = () => new DOMRect(0, 900, 40, 20);
+    app.key(ctrl('f'));
+    await until(() => document.activeElement === findInput());
+    findInput()!.value = 'ola';
+    findInput()!.dispatchEvent(new Event('input', { bubbles: true }));
+    // 900 below the top edge, 20 tall: its middle (910) goes to the middle of the 500px view (250).
+    await until(() => top === 660);
+  });
+});
+
+describe('zoom', () => {
+  test('Ctrl plus, minus and zero change the zoom of the text only, and it is stored', async () => {
+    const app = await openDocument();
+    expect(zoomOf()).toBe('');
+    app.key(ctrl('+', 'Equal'));
+    await until(() => zoomOf() === '1.1');
+    app.key(ctrl('+', 'Equal'));
+    await until(() => zoomOf() === '1.2');
+    expect(world.stored.zoom).toBe(1.2);
+    app.key(ctrl('-', 'Minus'));
+    await until(() => zoomOf() === '1.1');
+    app.key(ctrl('0', 'Digit0'));
+    await until(() => zoomOf() === '');
+    expect(document.documentElement.style.getPropertyValue('--zoom')).toBe('');
+  });
+
+  test('the stored zoom applies when the window opens', async () => {
+    world.stored = { zoom: 1.5 };
+    await openDocument();
+    await until(() => zoomOf() === '1.5');
+  });
+
+  test('Ctrl and the wheel zoom, and are not left to the browser', async () => {
+    await openDocument();
+    const up = new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true, bubbles: true });
+    window.dispatchEvent(up);
+    expect(up.defaultPrevented).toBe(true);
+    await until(() => zoomOf() === '1.1');
+    const plain = new WheelEvent('wheel', { deltaY: -100, cancelable: true, bubbles: true });
+    window.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(false);
+  });
+});
+
+describe('the external editor', () => {
+  test('Ctrl+E before the preferences are read still uses the saved editor', async () => {
+    world.files.set('C:\\d\\a.md', '# A');
+    world.initial = 'C:\\d\\a.md';
+    world.stored = { editorPath: 'C:\\ed\\ed.exe' };
+    world.pickedEditor = 'C:\\ed\\other.exe';
+    let release = () => {};
+    world.prefsGate = new Promise((resolve) => (release = resolve));
+    const app = await start();
+    await until(() => document.querySelector('.title-bar .title')?.textContent === 'a.md');
+    app.key(ctrl('e'), document.body);
+    release();
+    await until(() => world.editorCalls.length === 1);
+    expect(world.editorCalls[0]).toEqual(['C:\\ed\\ed.exe', 'C:\\d\\a.md']);
+    expect(world.pickerCalls).toBe(0);
+  });
+
+  test('Ctrl+E opens the document in the saved editor', async () => {
+    world.stored = { editorPath: 'C:\\ed\\ed.exe' };
+    const app = await openDocument();
+    await until(() => world.prefs!.loaded);
+    app.key(ctrl('e'));
+    await until(() => world.editorCalls.length === 1);
+    expect(world.editorCalls[0]).toEqual(['C:\\ed\\ed.exe', 'C:\\d\\a.md']);
+  });
+
+  test('without an editor, asks for one, saves it and then opens the document', async () => {
+    world.pickedEditor = 'C:\\ed\\new.exe';
+    const app = await openDocument();
+    app.key(ctrl('e'));
+    await until(() => world.editorCalls.length === 1);
+    expect(world.editorCalls[0]).toEqual(['C:\\ed\\new.exe', 'C:\\d\\a.md']);
+    expect(world.stored.editorPath).toBe('C:\\ed\\new.exe');
+  });
+
+  test('a cancelled choice opens nothing', async () => {
+    const app = await openDocument();
+    app.key(ctrl('e'));
+    await until(() => world.pickerCalls === 1);
+    await tick();
+    expect(world.editorCalls).toEqual([]);
+    expect(world.stored.editorPath).toBeUndefined();
+  });
+
+  test('an editor that is gone is forgotten and asked for again', async () => {
+    world.stored = { editorPath: 'C:\\ed\\gone.exe' };
+    world.pickedEditor = 'C:\\ed\\other.exe';
+    world.editorErrors = [{ kind: 'notFound', message: 'whatever the shell words it' }];
+    const app = await openDocument();
+    await until(() => world.prefs!.loaded);
+    app.key(ctrl('e'));
+    await until(() => world.editorCalls.length === 2);
+    expect(world.editorCalls[1]).toEqual(['C:\\ed\\other.exe', 'C:\\d\\a.md']);
+    expect(world.stored.editorPath).toBe('C:\\ed\\other.exe');
+  });
+
+  test('a missing document does not make the editor forgotten', async () => {
+    world.stored = { editorPath: 'C:\\ed\\ed.exe' };
+    world.editorErrors = [{ kind: 'documentNotFound', message: 'whatever the shell words it' }];
+    const app = await openDocument();
+    await until(() => world.prefs!.loaded);
+    app.key(ctrl('e'));
+    await until(() => document.querySelector('.notice') !== null);
+    expect(world.stored.editorPath).toBe('C:\\ed\\ed.exe');
   });
 });

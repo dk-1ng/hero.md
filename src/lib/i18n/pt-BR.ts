@@ -7,11 +7,21 @@ const ptBR: Messages = {
   reader: {
     copyCode: 'Copiar código',
   },
+  find: {
+    label: 'Buscar no documento',
+    placeholder: 'Buscar',
+    count: '{current} de {total}',
+    none: 'Nada encontrado',
+    previous: 'Resultado anterior',
+    next: 'Próximo resultado',
+    close: 'Fechar a busca',
+  },
   notice: {
     missing: 'Este arquivo foi movido ou apagado. Você está lendo a última versão aberta.',
     notFound: 'Este arquivo não foi encontrado. Ele pode ter sido movido ou apagado.',
     unreadable: 'Não foi possível ler este arquivo.',
     recentGone: 'Esse arquivo ou pasta não existe mais. Ele foi removido da lista de recentes.',
+    editorFailed: 'Não foi possível abrir o arquivo no editor externo.',
     linkTargetFailed: 'Não foi possível abrir o link.',
   },
   titleBar: {
