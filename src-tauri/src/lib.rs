@@ -37,7 +37,7 @@ pub fn run() {
         .manage(watch::Watchers::default())
         .manage(windows::Documents::default())
         .setup(|app| {
-            let args: Vec<String> = std::env::args().collect();
+            let args = launch::args_lossy(std::env::args_os());
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = launch::parse_launch_args(&args, &cwd);
             let handle = app.handle().clone();
