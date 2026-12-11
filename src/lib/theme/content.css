@@ -329,11 +329,15 @@
     color var(--duration) var(--ease-out);
 }
 
+/* The left margin cancels the button's width: it takes no room in the row, so
+   the code fills the block exactly and only a line that is too long scrolls.
+   Sticky positioning keeps it clear of the right edge. */
 .md-content pre:has(> code) > .copy-button {
   position: sticky;
   right: var(--space-2);
   flex: none;
-  margin: var(--space-2) 0 0 calc(-1.75rem - var(--space-2));
+  margin-top: var(--space-2);
+  margin-left: calc(-1 * 1.75rem);
 }
 
 .md-content pre:not(:has(> code)) > .copy-button {
